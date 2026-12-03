@@ -494,7 +494,7 @@ async function onCopyHandoff() {
   if (!s?.handoff || s.handoffStale) return;
   if (!(await guardRed('複製'))) return;
   const ok = await copyText(s.handoff.text);
-  toast(ok ? '已複製交接包，可以貼到公司核准的 AI 工具了' : '這個瀏覽器不允許自動複製，請在交接包全文裡按 Ctrl＋A、Ctrl＋C', ok ? 'ok' : 'warn');
+  toast(ok ? '已複製交接包，可以貼到公司核准的 AI 工具了' : '這個瀏覽器擋住了一鍵複製，請點一下交接包全文，按 Ctrl＋A 全選、Ctrl＋C 複製', ok ? 'ok' : 'warn');
 }
 
 async function onDownloadHandoff() {
@@ -558,7 +558,7 @@ function renderTech() {
   const items = [
     ['讀入總列數', m ? fmtInt(m.totalRecords ?? m.dataRows) : '—'],
     ['資料列', m ? fmtInt(m.dataRows) : '—'],
-    ['空白列（略過）', m ? fmtInt(m.blankRows) : '—'],
+    ['空白列（不算進報表）', m ? fmtInt(m.blankRows) : '—'],
     ['欄數不符列', m ? fmtInt(m.columnMismatchRows) : '—', m?.columnMismatchRows ? 'warn' : null],
     ['編碼與 BOM', m ? `${String(m.encoding).toLowerCase() === 'big5' ? 'Big5' : 'UTF-8'} · ${m.hadBom ? '有 BOM' : '無 BOM'}` : '—'],
     ['民國年轉換', m ? `${fmtInt(m.rocDates)} 格` : '—'],
@@ -581,7 +581,7 @@ function renderTech() {
   fill(slot,
     el('dl', { class: 'tech-grid' }, items.map(([k, v, tone]) => el('div', {}, el('dt', {}, k), el('dd', { 'data-tone': tone || null }, v)))),
     tech.length ? el('pre', { class: 'tech-detail' }, tech.join('\n')) : null,
-    el('p', { class: 'tech-note' }, '原始資料、清洗結果與代號對照表只放在這個分頁的記憶體；不寫入 localStorage、sessionStorage、IndexedDB 或 Cookie。'));
+    el('p', { class: 'tech-note' }, '原始資料、整理後的資料與代號對照表只放在這個分頁的記憶體；不寫入 localStorage、sessionStorage、IndexedDB 或 Cookie。'));
 }
 
 // ============================================================
@@ -686,7 +686,7 @@ function bind() {
     else if (t.matches('[data-download-handoff]')) onDownloadHandoff();
     else if (t.matches('[data-copy-restore]')) {
       const r = session.state?.restore;
-      if (r) copyText(r.copyText).then((ok) => toast(ok ? '已複製還原後文字' : '這個瀏覽器不允許自動複製，請手動選取', ok ? 'ok' : 'warn'));
+      if (r) copyText(r.copyText).then((ok) => toast(ok ? '已複製還原後文字' : '這個瀏覽器擋住了一鍵複製，請自己選取還原後的文字再複製', ok ? 'ok' : 'warn'));
     } else if (t.matches('[data-goto-cust]')) gotoCustomer(t.dataset.gotoCust);
   });
   document.addEventListener('keydown', (e) => {

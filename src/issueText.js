@@ -69,7 +69,7 @@ export const ISSUE_TEXT = {
     suggestion: REEXPORT_UTF8,
   },
   encodingBig5: {
-    rule: '檔案須為 UTF-8 編碼（這份檔案已自動改用 Big5 讀取）',
+    rule: '檔案須為 UTF-8 編碼（這份檔案是用 Big5 讀進來的）',
     cause: '可能是 ERP 或 Excel 存檔時用了 Big5 編碼。',
     suggestion: '若畫面出現亂碼，請在 ERP 匯出時改選 UTF-8。',
     result: '檔案已照常讀取並算進報表，但建議確認畫面上的文字沒有亂碼。',
