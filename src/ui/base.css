@@ -287,6 +287,13 @@ tr.is-flash { animation: flash 1.6s var(--ease); }
 .check--bad .check-ico { background: var(--bad); }
 .check--warn .check-ico::after, .check--bad .check-ico::after { content: '!'; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 15px; }
 .check-list { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+/* 數字巧合：次要說明，收合；不蓋掉上面的安全結論 */
+.check-minor { margin-top: 8px; padding: 8px 12px; border-radius: calc(var(--radius) - 2px); background: var(--warn-soft); border: 1px solid var(--warn-line); }
+.check-minor summary { cursor: pointer; font-size: 12.5px; line-height: 1.6; color: var(--warn); list-style-position: outside; margin-left: 14px; }
+.check-minor .check-list { max-height: 220px; overflow: auto; color: var(--ink-2); }
+
+/* 4-8b 收入為負：毛利率照公式算，加註僅供參考 */
+.neg-note { display: block; margin-top: 2px; font-size: 11px; line-height: 1.3; color: var(--warn); white-space: nowrap; font-family: var(--font-ui); }
 .handoff-wrap.is-stale .term { opacity: .55; filter: saturate(.4); }
 .term { border-radius: var(--radius); overflow: hidden; background: var(--term-bg); border: 1px solid var(--term-line); box-shadow: var(--shadow-lg); transition: opacity .3s, filter .3s; }
 .term-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--term-line); }

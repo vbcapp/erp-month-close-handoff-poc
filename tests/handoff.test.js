@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { COLUMNS, CODE_ALPHABET } from '../src/config.js';
 import { assignCodes, isValidCode } from '../src/pseudo/codes.js';
 import { createSession } from '../src/session.js';
-import { k, AI_INSTRUCTIONS, CLOSING_LINE, handoffFileName } from '../src/handoff/buildHandoff.js';
-import { selfCheck, greenMessage } from '../src/handoff/selfCheck.js';
+import { k, AI_INSTRUCTIONS, CLOSING_LINE, handoffFileName, NEG_NOTE } from '../src/handoff/buildHandoff.js';
+import { selfCheck, greenMessage, conclusionMessage, coincidenceMessage } from '../src/handoff/selfCheck.js';
 import { restoreReply, normalizeCode, summaryText, RESTORE_MESSAGES } from '../src/restore/restore.js';
 
 const HEADER = COLUMNS.map((c) => c.label).join(',');
@@ -170,4 +170,72 @@ test('還原對照表只有「代號→顯示名稱」，不帶統編或聯絡�
     assert.equal(typeof name, 'string');
     assert.ok(!/\d{8}/.test(name));
   }
+});
+
+test('改基準日再改回原日期 → 交接包不算過期（驗收問題 3）', () => {
+  const s = session();
+  s.generateHandoff(NOW);
+  s.setClosingDate('2026-05-31');
+  assert.equal(s.state.handoffStale, true);
+  s.setClosingDate('2026-06-30');
+  assert.equal(s.state.handoffStale, false);
+});
+
+test('自我檢查：只有數字巧合時，安全結論照樣成立，巧合降成次要說明（驗收問題 2）', () => {
+  const s = session();
+  const h = s.generateHandoff(NOW);
+  const { read, clean } = s.state;
+  const y = selfCheck({ text: `${h.text}| C-AAAA | 7.5 |\n`, segments: [...h.segments, { kind: 'data', text: '| C-AAAA | 7.5 |' }] }, read, clean);
+  assert.equal(y.level, 'yellow');
+  assert.equal(y.red.length, 0);
+  assert.match(conclusionMessage(y), /交接包裡沒有客戶名稱、統編、聯絡資料、地址、單價、單位成本。$/);
+  assert.match(coincidenceMessage(y), /^數字相同，請人工確認：有 1 個彙總數字/);
+});
+
+test('自我檢查：標題資訊列（納入 N 列、客戶 N 家、產生時間）不拿來比對單價（驗收問題 2）', () => {
+  // 單價 3 剛好等於「納入 3 列」；單位成本 2 剛好等於「客戶 2 家」
+  const s = createSession();
+  s.load([HEADER,
+    row({ unitPrice: '3', amount: '300', unitCost: '2', orderDate: '2026/06/01' }),
+    row({ unitPrice: '3', amount: '300', unitCost: '2', orderDate: '2026/06/02', orderNo: 'SO0009' }),
+    row({ taxId: '22099131', custName: '測試乙（虛構）', orderNo: 'SO0002', unitPrice: '3', amount: '300', unitCost: '2' }),
+  ].join('\n'));
+  const h = s.generateHandoff(NOW);
+  assert.match(h.text.split('\n')[1], /納入 3 列｜客戶 2 家/);
+  assert.equal(s.state.check.yellow.some((x) => x.line === 2), false);
+});
+
+test('收入為負：報表與交接包的毛利率都加註「收入為負，僅供參考」（計算規格 4-8b，驗收問題 1）', () => {
+  const s = createSession();
+  s.load([HEADER,
+    row({ orderDate: '2026/05/10', qty: '10', unitPrice: '10', amount: '100', unitCost: '6' }),
+    row({ orderDate: '2026/06/10', qty: '10', unitPrice: '10', amount: '100', unitCost: '6' }),
+    row({ orderDate: '2026/06/12', orderNo: 'SO0002', qty: '-50', unitPrice: '8', amount: '-400', unitCost: '6' }),
+  ].join('\n'));
+  const r = s.state.report;
+  const cell = r.custMonthly[0].cells.find((x) => x.month === '2026-06');
+  assert.equal(cell.negative, true);
+  assert.equal(cell.changeNegative, true);
+  assert.equal(r.companyMonthly.find((m) => m.month === '2026-06').negative, true);
+  const h = s.generateHandoff(NOW);
+  const sec3 = h.text.split('## 三、')[1].split('## 四、')[0];
+  assert.match(sec3, new RegExp(`\\d+\\.\\d%${NEG_NOTE.replace(/[()（）]/g, '.')}`));
+  assert.match(h.text, /- 收入為負（退貨大於銷貨）時，毛利率照公式算/);
+  const sec1 = h.text.split('## 一、')[1].split('## 二、')[0];
+  assert.ok(sec1.includes(NEG_NOTE));
+});
+
+test('沒有收入為負時，交接包不多出加註說明', () => {
+  const s = session();
+  const h = s.generateHandoff(NOW);
+  assert.equal(h.text.includes(NEG_NOTE), false);
+  assert.equal(h.text.includes('收入為負（退貨大於銷貨）時'), false);
+});
+
+test('基準月沒有交易：交接包第二節說明無法判斷，不寫成「沒有符合條件」（驗收建議 5）', () => {
+  const s = session();
+  s.setClosingDate('2026-05-31'); // 5 月沒有交易
+  const h = s.generateHandoff(NOW);
+  const sec2 = h.text.split('## 二、')[1].split('## 三、')[0];
+  assert.match(sec2, /基準月沒有任何交易，無法判斷毛利異常。/);
 });

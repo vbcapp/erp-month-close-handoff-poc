@@ -63,16 +63,26 @@ export const ISSUE_TEXT = {
     cause: '可能是直接上傳了 Excel（.xlsx）檔。',
     suggestion: '請在 ERP 匯出訂單明細時選擇 CSV 格式。',
   },
+  // 編碼三種情況的句子照 POC範圍 體驗要求第 2 點（v2.1）；網站可以讀 UTF-8 或 Big5
   encoding: {
-    rule: '檔案須為 UTF-8 編碼',
-    cause: '可能是用了程式不認得的編碼存檔。',
-    suggestion: REEXPORT_UTF8,
+    found: '這個檔案的文字編碼無法辨識（用 UTF-8 和 Big5 讀都會出現亂碼）。',
+    rule: '檔案須為 UTF-8 或 Big5 編碼',
+    cause: '可能是用了 UTF-8、Big5 以外的編碼存檔。',
+    suggestion: '請在 ERP 匯出時選擇 UTF-8，再上傳一次。',
   },
   encodingBig5: {
-    rule: '檔案須為 UTF-8 編碼（這份檔案是用 Big5 讀進來的）',
+    found: '這個檔案是 Big5 編碼，已轉成一般文字讀取（網站可以讀 UTF-8 或 Big5，20 個欄名都對得上）。',
+    rule: '檔案可以是 UTF-8 或 Big5 編碼',
     cause: '可能是 ERP 或 Excel 存檔時用了 Big5 編碼。',
     suggestion: '若畫面出現亂碼，請在 ERP 匯出時改選 UTF-8。',
     result: '檔案已照常讀取並算進報表，但建議確認畫面上的文字沒有亂碼。',
+  },
+  encodingBig5Header: {
+    // 計算規格第二節 v2.1 防呆：Big5 讀進來後 20 個欄名必須全部對得上，對不上就整份不讀
+    found: '這個檔案的文字編碼無法辨識（用 Big5 讀進來後，有 {n} 個欄名對不上）。',
+    rule: '用 Big5 讀進來後，20 個欄名必須全部對得上',
+    cause: '可能是用了 Big5 以外的編碼存檔，用 Big5 讀會變成亂碼。',
+    suggestion: '請在 ERP 匯出時選擇 UTF-8，再上傳一次。',
   },
   empty: { rule: '檔案須有內容', cause: '可能是 ERP 匯出時沒有選到資料區間。', suggestion: CHECK_EXPORT_RANGE },
   noData: { rule: '欄名下方須至少有一列訂單資料', cause: '可能是 ERP 匯出時沒有選到資料區間。', suggestion: CHECK_EXPORT_RANGE },
@@ -164,6 +174,8 @@ export const ISSUE_TEXT = {
   },
   priceBackfilled: {
     rule: '單價須有值（已用 未稅金額÷數量 回推，照算）',
+    cause: '可能是 ERP 改價或補單時漏填單價。',
+    suggestion: '請到 ERP 確認這張訂單的單價。',
   },
   negativeRevenue: {
     rule: '客戶單月收入應為正數（收入為負時毛利率照公式算，僅供參考）',

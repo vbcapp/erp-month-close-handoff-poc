@@ -39,10 +39,60 @@ test('Big5 位元組 → 改用 Big5 讀取並提醒（計算規格第二節）'
   assert.equal(r.notice.code, 'encodingBig5');
 });
 
+// 測試用的 Big5 編碼器：把 Node 內建 Big5 解碼表反過來查（只給測試用）
+let big5Map = null;
+function toBig5(str) {
+  if (!big5Map) {
+    big5Map = new Map();
+    const dec = new TextDecoder('big5');
+    for (let lead = 0x81; lead <= 0xfe; lead += 1) {
+      for (const trail of [...Array(0x3f).keys()].map((i) => i + 0x40).concat([...Array(0x5e).keys()].map((i) => i + 0xa1))) {
+        const ch = dec.decode(new Uint8Array([lead, trail]));
+        if (ch.length === 1 && ch !== '\ufffd' && !big5Map.has(ch)) big5Map.set(ch, [lead, trail]);
+      }
+    }
+  }
+  const out = [];
+  for (const ch of str) {
+    if (ch.charCodeAt(0) < 0x80) out.push(ch.charCodeAt(0));
+    else { const b = big5Map.get(ch); if (!b) throw new Error(`測試字元無法轉 Big5：${ch}`); out.push(...b); }
+  }
+  return new Uint8Array(out);
+}
+
+test('Big5 檔：20 個欄名全部對得上 → 照常讀並提示（計算規格第二節 v2.1）', () => {
+  const r = readErpCsv(toBig5(HEADER + '\r\n' + row() + '\r\n'));
+  assert.equal(r.ok, true);
+  assert.equal(r.rows[0].values.custName, '測試甲螺絲（虛構）');
+  const n = r.issues.find((i) => i.code === 'encodingBig5');
+  assert.ok(n);
+  assert.match(n.found, /Big5 編碼，已轉成一般文字讀取/);
+  assert.doesNotMatch(n.found, /不符合規則/); // 首頁寫「UTF-8 或 Big5」，提示不能說 Big5 不合規則
+});
+
+test('Big5 檔：欄名對不上 → 整份不讀，請改匯出 UTF-8（v2.1 防呆）', () => {
+  const bad = HEADER.replace('客戶名稱', '客戶名字');
+  const r = readErpCsv(toBig5(bad + '\r\n' + row() + '\r\n'));
+  assert.equal(r.ok, false);
+  const f = r.issues.find((i) => i.code === 'encodingBig5Header');
+  assert.ok(f);
+  assert.equal(f.severity, 'fatal');
+  assert.match(f.found, /編碼無法辨識/);
+  assert.match(f.suggestion, /UTF-8/);
+  assert.equal(r.issues.some((i) => i.code === 'encodingBig5'), false);
+});
+
+test('UTF-8 檔欄名寫法不同 → 仍只是提示、照順序讀（防呆只針對 Big5）', () => {
+  const r = readErpCsv(new TextEncoder().encode(HEADER.replace('客戶名稱', '客戶名字') + '\n' + row()));
+  assert.equal(r.ok, true);
+  assert.ok(r.issues.some((i) => i.code === 'headerName'));
+});
+
 test('UTF-8、Big5 都讀不了 → 整份不讀，給出另存 UTF-8 的建議', () => {
   const r = decodeBytes(new Uint8Array([0x2c, 0xfe, 0x20]));
   assert.equal(r.ok, false);
-  assert.match(r.error.suggestion, /CSV UTF-8/);
+  assert.match(r.error.found, /編碼無法辨識/);
+  assert.match(r.error.suggestion, /UTF-8/);
   assert.equal(r.error.result, '這個檔案沒有讀進來，還沒有產生報表。');
 });
 

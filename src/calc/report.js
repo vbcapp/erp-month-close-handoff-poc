@@ -81,7 +81,7 @@ export function buildReport(clean, closingDate) {
 
   const companyMonthly = months.map((m) => {
     const a = company.get(m);
-    return { month: m, revenue: a.revenue, cost: a.cost, profit: a.revenue - a.cost, rows: a.rows, margin: a.rows ? marginOf(a.revenue, a.cost) : null };
+    return { month: m, revenue: a.revenue, cost: a.cost, profit: a.revenue - a.cost, rows: a.rows, margin: a.rows ? marginOf(a.revenue, a.cost) : null, negative: a.rows > 0 && a.revenue < 0 };
   });
 
   // ---------- 各客戶逐月毛利率與變化（6-2） ----------
@@ -93,6 +93,8 @@ export function buildReport(clean, closingDate) {
     cells.forEach((c, i) => {
       const prev = cells[i - 1];
       c.change = prev && c.state === 'ok' && prev.state === 'ok' ? (c.margin - prev.margin) * 100 : null;
+      // 4-8b：這格或前一格收入為負，變化也只供參考
+      c.changeNegative = c.change != null && (c.negative || prev.negative);
       if (c.state !== 'none' && c.negative) {
         const iss = makeIssue({ severity: 'warn', code: 'negativeRevenue', excelRow: null, column: c.month, result: RESULT.customerCounted,
           rawValue: null, found: `${cust.displayName}（統編 ${cust.taxId}）${c.month} 收入為負數，不符合規則：客戶單月收入應為正數（收入為負時毛利率照公式算，僅供參考）。` });
@@ -101,7 +103,7 @@ export function buildReport(clean, closingDate) {
     });
     const periodRevenue = cells.reduce((s, c) => s + c.revenue, 0);
     const periodCost = cells.reduce((s, c) => s + c.cost, 0);
-    custMonthly.push({ key, name: cust.displayName, otherNames: cust.otherNames, erpCodes: [...cust.erpCodes], cells, periodRevenue, periodMargin: marginOf(periodRevenue, periodCost) });
+    custMonthly.push({ key, name: cust.displayName, otherNames: cust.otherNames, erpCodes: [...cust.erpCodes], cells, periodRevenue, periodMargin: marginOf(periodRevenue, periodCost), periodNegative: periodRevenue < 0 });
   }
   custMonthly.sort((a, b) => b.periodRevenue - a.periodRevenue);
 
@@ -120,7 +122,8 @@ export function buildReport(clean, closingDate) {
     const ruleB = baseMargin * 100 < MARGIN_ALERT.lowMarginPct - EPS;
     if (!ruleA && !ruleB) continue;
     const cust = clean.customers.get(key);
-    marginAlerts.push({ key, name: cust.displayName, baseRevenue: base.revenue, baseMargin, compMargin, change, ruleA, ruleB });
+    marginAlerts.push({ key, name: cust.displayName, baseRevenue: base.revenue, baseMargin, compMargin, change, ruleA, ruleB,
+      baseNegative: base.revenue < 0, compNegative: compMargin != null && compRev < 0 });
   }
   marginAlerts.sort((a, b) => {
     if (a.ruleA !== b.ruleA) return a.ruleA ? -1 : 1;

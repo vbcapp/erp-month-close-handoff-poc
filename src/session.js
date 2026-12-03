@@ -49,14 +49,15 @@ export function createSession() {
       return s;
     },
 
-    /** 改基準日 → 全部重算；舊交接包標示過期 */
+    /** 改基準日 → 全部重算；基準日和交接包不同時標示過期 */
     setClosingDate(date) {
       if (!s || s.failed) return s;
       if (!ISO_DATE.test(date)) throw new Error('基準日格式不對');
       if (date === s.closingDate) return s;
       s.closingDate = date;
       this.recompute();
-      if (s.handoff) s.handoffStale = true;
+      // 交接包只跟基準日有關（同一份上傳資料）：改回產生時的基準日，交接包就又是對的，不算過期
+      if (s.handoff) s.handoffStale = s.handoff.closingDate !== date;
       return s;
     },
 

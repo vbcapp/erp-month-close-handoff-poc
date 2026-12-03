@@ -50,7 +50,7 @@ export function makeIssue({ severity, code, excelRow = null, column = null, rawV
     excelRow,
     column,
     rawValue,
-    found: found || buildFound({ excelRow, column, rawValue, rule: text.rule || '（未定義的規則）', extra }),
+    found: found || text.found || buildFound({ excelRow, column, rawValue, rule: text.rule || '（未定義的規則）', extra }),
     cause: text.cause || DEFAULT_CAUSE,
     causeKnown: Boolean(text.cause),
     suggestion: text.suggestion || '',
@@ -97,13 +97,14 @@ export function decodeBytes(bytes) {
   if (FALLBACK_ENCODING) {
     try {
       const text = new TextDecoder(FALLBACK_ENCODING, { fatal: true }).decode(u8);
+      // 提示要等欄名核對過才加（readInner）：20 個欄名全部對得上才算 Big5 讀成功
       return {
         ok: true, text: stripBom(text), hadBom: false, encoding: FALLBACK_ENCODING.toUpperCase(),
-        notice: makeIssue({ severity: 'warn', code: 'encodingBig5', extra: '用 UTF-8 讀取會出現亂碼' }),
+        notice: makeIssue({ severity: 'warn', code: 'encodingBig5' }),
       };
     } catch { /* 也不是 Big5 */ }
   }
-  return { ok: false, error: makeIssue({ severity: 'fatal', code: 'encoding', extra: '用 UTF-8 讀取會出現亂碼' }) };
+  return { ok: false, error: makeIssue({ severity: 'fatal', code: 'encoding' }) };
 }
 
 function stripBom(text) {
@@ -281,6 +282,7 @@ function readInner(input, options, meta, issues, rows, done) {
   const parsers = { ...PARSERS, ...(options.parsers || {}) };
 
   let text;
+  let big5Notice = null;
   if (typeof input === 'string') {
     meta.hadBom = input.charCodeAt(0) === 0xfeff;
     text = stripBom(input);
@@ -288,7 +290,7 @@ function readInner(input, options, meta, issues, rows, done) {
     const dec = decodeBytes(input);
     if (!dec.ok) { issues.push(dec.error); return done(false); }
     text = dec.text; meta.hadBom = dec.hadBom; meta.encoding = dec.encoding;
-    if (dec.notice) issues.push(dec.notice);
+    big5Notice = dec.notice || null;
   }
 
   if (text.trim() === '') {
@@ -313,6 +315,14 @@ function readInner(input, options, meta, issues, rows, done) {
     issues.push(makeIssue({ severity: 'fatal', code: 'delimiter', excelRow: 1, extra: '整列只有一格且含 Tab 字元' }));
     return done(false);
   }
+  if (header.length !== EXPECTED_COLS && big5Notice) {
+    // Big5 讀進來連欄數都不對：多半不是 Big5，照 v2.1 防呆當成編碼無法辨識
+    issues.push(makeIssue({
+      severity: 'fatal', code: 'encodingBig5Header',
+      found: ISSUE_TEXT.encodingBig5Header.found.replace('{n}', EXPECTED_COLS),
+    }));
+    return done(false);
+  }
   if (header.length !== EXPECTED_COLS) {
     issues.push(makeIssue({
       severity: 'fatal', code: 'headerCount', excelRow: 1, column: '欄名列',
@@ -320,16 +330,29 @@ function readInner(input, options, meta, issues, rows, done) {
     }));
     return done(false);
   }
+  const headerIssues = [];
   for (let c = 0; c < EXPECTED_COLS; c += 1) {
     const want = COLUMNS[c].label;
     const got = trimAll(stripBom(header[c] ?? ''));
     if (normalizeHeader(got) !== normalizeHeader(want)) {
-      issues.push(makeIssue({
+      headerIssues.push(makeIssue({
         severity: 'warn', code: 'headerName', excelRow: 1, column: `第 ${c + 1} 欄`,
         rawValue: got || '（空白）', extra: `應該是「${want}」`,
       }));
     }
   }
+  if (big5Notice) {
+    // 計算規格第二節 v2.1 防呆：Big5 讀進來的檔案，20 個欄名必須全部對得上，對不上就整份不讀
+    if (headerIssues.length) {
+      issues.push(makeIssue({
+        severity: 'fatal', code: 'encodingBig5Header',
+        found: ISSUE_TEXT.encodingBig5Header.found.replace('{n}', headerIssues.length),
+      }));
+      return done(false);
+    }
+    issues.push(big5Notice);
+  }
+  issues.push(...headerIssues);
 
   // --- 逐列讀取 ---
   for (let r = 1; r < records.length; r += 1) {
@@ -341,7 +364,7 @@ function readInner(input, options, meta, issues, rows, done) {
       if (row.rowIssue && row.rowIssue.code.startsWith('column')) meta.columnMismatchRows += 1;
       rows.push(row);
     } catch (err) {
-      // 程式沒預料到的錯誤：這一列列入待處理，技術細節只放技術檢查面板
+      // 程式沒預料到的錯誤：這一列不算進報表，技術細節只放技術檢查面板
       meta.unexpected += 1;
       rows.push({ excelRow, raw: rawOf(fields), values: emptyValues(), fails: {}, parenKeys: [], rowIssue: unexpectedIssue(excelRow, err) });
     }

@@ -42,6 +42,9 @@ function pct(ratio) {
   if (ratio == null) return '不適用';
   return `${roundHalfAway(ratio * 100, 1).toFixed(1)}%`;
 }
+/** 4-8b：收入為負（退貨大於銷貨）時毛利率照公式算，加註僅供參考 */
+export const NEG_NOTE = '（收入為負，僅供參考）';
+const neg = (text, isNeg) => (isNeg ? `${text}${NEG_NOTE}` : text);
 function pts(points) {
   if (points == null) return '—';
   const v = roundHalfAway(points, 1);
@@ -71,6 +74,8 @@ export function buildHandoff({ report, clean, codes, now = new Date() }) {
   const segs = [];
   const fixed = (t) => segs.push({ kind: 'fixed', text: t });
   const data = (t) => segs.push({ kind: 'data', text: t });
+  // 只有日期、列數、家數的資料行：不會含價格，自我檢查不拿來比對單價（避免「納入 400 列」被當成單價 400）
+  const meta = (t) => segs.push({ kind: 'data', text: t, noPrice: true });
   const code = (key) => {
     const c = codes.get(key);
     if (!c) throw new Error('有客戶沒有代號');
@@ -82,7 +87,7 @@ export function buildHandoff({ report, clean, codes, now = new Date() }) {
 
   // ---------- 標頭 ----------
   fixed('# 月結 AI 交接包');
-  data(`基準日：${report.closingDate}｜期間：${report.months[0]} ～ ${report.baseMonth}｜納入 ${ov.includedRows} 列｜客戶 ${ov.customers} 家｜產生時間：${taipeiStamp(now)}`);
+  meta(`基準日：${report.closingDate}｜期間：${report.months[0]} ～ ${report.baseMonth}｜納入 ${ov.includedRows} 列｜客戶 ${ov.customers} 家｜產生時間：${taipeiStamp(now)}`);
   fixed('');
   fixed(AI_INSTRUCTIONS);
   fixed('');
@@ -91,7 +96,9 @@ export function buildHandoff({ report, clean, codes, now = new Date() }) {
   fixed('## 資料說明');
   fixed('- 金額單位：新台幣千元，未稅，四捨五入取整');
   fixed('- 毛利率＝（收入－成本）÷收入；收入為零寫「不適用」；該月沒有交易寫「無交易」');
-  data(`- 基準月：${report.baseMonth}；比較期：${report.compMonths[0]}～${report.compMonths[report.compMonths.length - 1]}`);
+  const anyNegative = report.companyMonthly.some((m) => m.negative) || report.custMonthly.some((c) => c.cells.some((x) => x.negative));
+  if (anyNegative) fixed(`- 收入為負（退貨大於銷貨）時，毛利率照公式算，表格裡會加註「${NEG_NOTE.slice(1, -1)}」`);
+  meta(`- 基準月：${report.baseMonth}；比較期：${report.compMonths[0]}～${report.compMonths[report.compMonths.length - 1]}`);
   fixed(`- 毛利異常：基準月毛利率比比較期低 ${MARGIN_ALERT.dropPoints} 個百分點以上，或基準月毛利率低於 ${MARGIN_ALERT.lowMarginPct}%`);
   fixed('- 逾期：到基準日仍未收款，且帳款到期日早於基準日');
   fixed('');
@@ -100,19 +107,22 @@ export function buildHandoff({ report, clean, codes, now = new Date() }) {
   fixed('## 一、全公司逐月概況');
   head(['月份', '收入（千元）', '毛利（千元）', '毛利率']);
   for (const m of report.companyMonthly) {
-    row([m.month, m.rows ? k(m.revenue) : '無交易', m.rows ? k(m.profit) : '無交易', m.rows ? pct(m.margin) : '無交易']);
+    row([m.month, m.rows ? k(m.revenue) : '無交易', m.rows ? k(m.profit) : '無交易', m.rows ? neg(pct(m.margin), m.negative) : '無交易']);
   }
   fixed('');
 
   // ---------- 二、毛利異常客戶 ----------
   fixed('## 二、毛利異常客戶');
-  if (report.marginAlerts.length === 0) {
+  const baseRow = report.companyMonthly.find((m) => m.month === report.baseMonth);
+  if (!baseRow || baseRow.rows === 0) {
+    fixed('基準月沒有任何交易，無法判斷毛利異常。');
+  } else if (report.marginAlerts.length === 0) {
     fixed('本期沒有符合條件的客戶。');
   } else {
     head(['代號', '基準月收入（千元）', '基準月毛利率', '比較期毛利率', '變化', '符合條件']);
     for (const a of report.marginAlerts) {
       const rule = [a.ruleA && '掉幅', a.ruleB && '偏低'].filter(Boolean).join('、');
-      row([code(a.key), k(a.baseRevenue), pct(a.baseMargin), a.compMargin == null ? '無比較資料' : pct(a.compMargin), pts(a.change), rule]);
+      row([code(a.key), k(a.baseRevenue), neg(pct(a.baseMargin), a.baseNegative), a.compMargin == null ? '無比較資料' : neg(pct(a.compMargin), a.compNegative), neg(pts(a.change), a.change != null && (a.baseNegative || a.compNegative)), rule]);
     }
   }
   fixed('');
@@ -123,14 +133,14 @@ export function buildHandoff({ report, clean, codes, now = new Date() }) {
   const prevLabel = `${monthNum(bm)} 月較 ${monthNum(bm) === 1 ? 12 : monthNum(bm) - 1} 月`;
   head(['代號', '期間收入（千元）', ...report.months, prevLabel]);
   for (const c of report.custMonthly) {
-    const cells = c.cells.map((x) => (x.state === 'none' ? '無交易' : x.state === 'na' ? '不適用' : pct(x.margin)));
+    const cells = c.cells.map((x) => (x.state === 'none' ? '無交易' : x.state === 'na' ? '不適用' : neg(pct(x.margin), x.negative)));
     const last = c.cells[c.cells.length - 1];
-    row([code(c.key), k(c.periodRevenue), ...cells, pts(last.change)]);
+    row([code(c.key), k(c.periodRevenue), ...cells, neg(pts(last.change), last.changeNegative)]);
   }
   fixed('');
 
   // ---------- 四、逾期帳款 ----------
-  data(`## 四、逾期帳款（基準日 ${report.closingDate}）`);
+  meta(`## 四、逾期帳款（基準日 ${report.closingDate}）`);
   if (report.overdue.length === 0) {
     fixed('到基準日沒有逾期帳款。');
   } else {
@@ -178,9 +188,9 @@ export function buildHandoff({ report, clean, codes, now = new Date() }) {
     else line += '（這些列的未稅金額都讀不出來）';
     data(line);
   }
-  if (ov.pendingOverdueRows > 0) { any = true; data(`- 有 ${ov.pendingOverdueRows} 列有算進收入和毛利，但沒有算進逾期判斷`); }
-  if (reminderCount > 0) { any = true; data(`- 另有 ${reminderCount} 筆有算進以上數字，但建議經理到 ERP 確認`); }
-  if (ov.afterBase > 0) { any = true; data(`- 基準日之後的 ${ov.afterBase} 列不在這次的計算範圍`); }
+  if (ov.pendingOverdueRows > 0) { any = true; meta(`- 有 ${ov.pendingOverdueRows} 列有算進收入和毛利，但沒有算進逾期判斷`); }
+  if (reminderCount > 0) { any = true; meta(`- 另有 ${reminderCount} 筆有算進以上數字，但建議經理到 ERP 確認`); }
+  if (ov.afterBase > 0) { any = true; meta(`- 基準日之後的 ${ov.afterBase} 列不在這次的計算範圍`); }
   if (!any) fixed('- 所有資料列都有算進以上數字，沒有需要經理確認的項目');
   fixed('');
   fixed(CLOSING_LINE);

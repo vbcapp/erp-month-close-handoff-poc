@@ -11,7 +11,7 @@ import { RULES_NOTICE, SCOPE_LABEL, RESULT, UI_WORDS } from '../issueText.js';
 import { fmtMoney, fmtPct, fmtPoints, fmtPrice, fmtInt } from '../calc/util.js';
 import { bucketLabels } from '../calc/report.js';
 import { handoffFileName } from '../handoff/buildHandoff.js';
-import { greenMessage, CHECK_GROUPS, PRICE_GROUP } from '../handoff/selfCheck.js';
+import { greenMessage, conclusionMessage, coincidenceMessage, CHECK_GROUPS, PRICE_GROUP } from '../handoff/selfCheck.js';
 import { summaryText, RESTORE_MESSAGES } from '../restore/restore.js';
 import { createSession } from '../session.js';
 import { el, $, $$, fill, reduceMotion } from './dom.js';
@@ -38,7 +38,41 @@ function watchNetwork() {
   document.addEventListener('securitypolicyviolation', () => { net.blocked += 1; updateLive(); });
 }
 
+// 頁首「瀏覽器儲存」只算本網站自己寫入的次數。
+// 做法：在頁面這一層攔下 localStorage／sessionStorage 寫入、開 IndexedDB、寫 Cookie 的呼叫並計數。
+// 瀏覽器擴充功能（例如翻譯工具）在自己的隔離環境執行，不經過這裡，所以不會被算進來；
+// 這個網址底下已經有的資料（多半是擴充功能寫的）另外在技術檢查面板列出，不混在一起。
+const siteWrites = { count: 0 };
+function watchStorage() {
+  const bump = () => { siteWrites.count += 1; queueMicrotask(updateLive); };
+  try {
+    for (const name of ['setItem']) {
+      const orig = Storage.prototype[name];
+      Storage.prototype[name] = function patched(...args) { bump(); return orig.apply(this, args); };
+    }
+  } catch { /* 沒有 Storage 就不用攔 */ }
+  try {
+    const orig = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function patched(...args) { bump(); return orig.apply(this, args); };
+  } catch { /* 同上 */ }
+  try {
+    const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+    if (desc?.set) {
+      Object.defineProperty(document, 'cookie', {
+        configurable: true,
+        get() { return desc.get.call(document); },
+        set(v) { bump(); desc.set.call(document, v); },
+      });
+    }
+  } catch { /* 同上 */ }
+}
+
 function storageCount() {
+  return siteWrites.count;
+}
+
+/** 這個網址底下已經有的瀏覽器資料（不一定是本網站寫的，例如擴充功能） */
+function existingStorageEntries() {
   let n = 0;
   try { n += window.localStorage.length; } catch { /* 被封鎖視為 0 */ }
   try { n += window.sessionStorage.length; } catch { /* 同上 */ }
@@ -77,6 +111,8 @@ function setTheme(t) {
 // ============================================================
 const money = (x) => el('span', { class: `num${x < 0 ? ' neg' : ''}` }, fmtMoney(x));
 const pctCell = (r) => (r == null ? el('span', { class: 'na' }, '不適用') : el('span', { class: `num${r < 0 ? ' neg' : ''}` }, fmtPct(r)));
+/** 計算規格 4-8b：收入為負時毛利率照公式算，加註「收入為負（退貨大於銷貨），僅供參考」 */
+const negNote = (isNeg) => (isNeg ? el('span', { class: 'neg-note', title: '收入為負（退貨大於銷貨），毛利率照公式算，僅供參考' }, '收入為負，僅供參考') : null);
 const pointsTxt = (p) => (p == null ? '—' : `${fmtPoints(p)} 個百分點`);
 
 function custLabel(name, code, otherNames = []) {
@@ -288,8 +324,8 @@ function renderReport() {
   const kpis = el('div', { class: 'kpis' },
     kpi(`${r.baseMonth} 收入`, revNode, '元', prev && prev.rows ? `上月 ${fmtMoney(prev.revenue)} 元` : null, null, `成本 ${fmtMoney(base.cost)} 元 · 毛利 ${fmtMoney(base.profit)} 元`, 0),
     kpi(`${r.baseMonth} 毛利率`, el('span', { class: 'num' }, base.rows ? (fmtPct(base.margin) ?? '不適用') : '無交易'), null,
-      marginDelta == null ? null : `較上月 ${pointsTxt(marginDelta)}`, marginDelta == null ? null : marginDelta < 0 ? 'down' : 'up', `期間平均 ${fmtPct(ov.totalMargin) ?? '不適用'}`, 1),
-    kpi('毛利異常客戶', el('span', { class: 'num' }, String(r.marginAlerts.length)), '家', null, r.marginAlerts.length ? 'warn' : null, `共 ${ov.customers} 家有交易`, 2),
+      marginDelta == null ? null : `較上月 ${pointsTxt(marginDelta)}`, marginDelta == null ? null : marginDelta < 0 ? 'down' : 'up', `期間平均 ${fmtPct(ov.totalMargin) ?? '不適用'}${base.negative ? ' · 基準月收入為負，毛利率僅供參考' : ''}`, 1),
+    kpi('毛利異常客戶', el('span', { class: 'num' }, String(r.marginAlerts.length)), '家', null, r.marginAlerts.length ? 'warn' : null, base.rows ? `共 ${ov.customers} 家有交易` : `${r.baseMonth} 沒有任何交易，無法判斷`, 2),
     kpi('逾期帳款', odNode, '元', null, r.overdue.length ? 'warn' : null, r.overdue.length ? `${r.overdue.length} 家客戶 · ${r.overdueLines} 筆明細` : '到基準日沒有逾期', 3));
   countUp(revNode, base.revenue, fmtMoney);
   countUp(odNode, r.overdueTotal, fmtMoney);
@@ -307,7 +343,7 @@ function renderReport() {
     el('td', { class: 'r' }, m.rows ? money(m.revenue) : el('span', { class: 'na' }, '無交易')),
     el('td', { class: 'r' }, m.rows ? money(m.cost) : '—'),
     el('td', { class: 'r' }, m.rows ? money(m.profit) : '—'),
-    el('td', { class: 'r' }, m.rows ? pctCell(m.margin) : el('span', { class: 'na' }, '無交易'))));
+    el('td', { class: 'r' }, m.rows ? [pctCell(m.margin), negNote(m.negative)] : el('span', { class: 'na' }, '無交易'))));
   const companyFoot = el('tr', {},
     el('th', { scope: 'row' }, '期間合計'),
     el('td', { class: 'r' }, money(ov.totalRevenue)), el('td', { class: 'r' }, money(ov.totalCost)),
@@ -319,8 +355,8 @@ function renderReport() {
     return el('tr', { class: 'is-clickable', tabindex: '0', 'data-goto-cust': a.key, title: '看這家客戶的逐月毛利率' },
       el('td', {}, custLabel(c.displayName, codes.get(a.key), c.otherNames)),
       el('td', { class: 'r' }, money(a.baseRevenue)),
-      el('td', { class: 'r' }, pctCell(a.baseMargin)),
-      el('td', { class: 'r' }, a.compMargin == null ? el('span', { class: 'na' }, '無比較資料') : pctCell(a.compMargin)),
+      el('td', { class: 'r' }, pctCell(a.baseMargin), negNote(a.baseNegative)),
+      el('td', { class: 'r' }, a.compMargin == null ? el('span', { class: 'na' }, '無比較資料') : [pctCell(a.compMargin), negNote(a.compNegative)]),
       el('td', { class: `r ${a.change != null && a.change < 0 ? 'is-down' : ''}` }, el('span', { class: 'delta num' }, pointsTxt(a.change))),
       el('td', {}, el('span', { class: 'tags' }, a.ruleA ? el('span', { class: 'tag tag--bad' }, '掉幅') : null, a.ruleB ? el('span', { class: 'tag tag--warn' }, '偏低') : null)));
   });
@@ -331,7 +367,8 @@ function renderReport() {
     el('td', { class: 'r' }, money(c.periodRevenue)),
     c.cells.map((x) => el('td', { class: `r cell cell--${x.state}${x.month === r.baseMonth ? ' is-base' : ''}` },
       x.state === 'none' ? el('span', { class: 'na' }, '無交易') : x.state === 'na' ? el('span', { class: 'na' }, '不適用') : pctCell(x.margin),
-      x.change != null ? el('span', { class: `chg ${x.change < 0 ? 'is-down' : x.change > 0 ? 'is-up' : ''}` }, fmtPoints(x.change)) : null))));
+      x.change != null ? el('span', { class: `chg ${x.change < 0 ? 'is-down' : x.change > 0 ? 'is-up' : ''}`, title: x.changeNegative ? '這格或前一個月收入為負，變化僅供參考' : null }, fmtPoints(x.change)) : null,
+      negNote(x.negative || x.changeNegative)))));
 
   // ---------- 逾期 ----------
   const labels = bucketLabels();
@@ -384,7 +421,7 @@ function renderReport() {
     block('毛利異常客戶', `基準月比前 ${r.compMonths.length} 個月合併低 5 個百分點以上，或基準月低於 10%`,
       r.marginAlerts.length
         ? table(['客戶', { text: `${r.baseMonth} 收入`, class: 'r' }, { text: `${r.baseMonth} 毛利率`, class: 'r' }, { text: `${r.compMonths[0]}～${r.compMonths.at(-1)} 毛利率`, class: 'r' }, { text: '變化', class: 'r' }, '符合條件'], alertRows)
-        : empty('這個基準月沒有毛利異常的客戶。')),
+        : empty(base.rows ? '這個基準月沒有毛利異常的客戶。' : `基準月 ${r.baseMonth} 沒有任何交易，所以無法判斷毛利異常（不是每家都正常）。可以把基準日改到有交易的月份再看。`)),
     block('各客戶逐月毛利率', '每格下方的小字是和前一個月比的變化（個百分點）',
       table(['客戶', { text: '期間收入', class: 'r' }, ...r.months.map((m) => ({ text: m, class: `r${m === r.baseMonth ? ' is-base' : ''}` }))], matrixRows, { class: 'tbl--matrix', wrapClass: 'scroll-x' })),
     el('div', { class: 'two' },
@@ -462,8 +499,13 @@ function renderHandoff() {
       return el('div', { class: 'check check--bad' }, el('span', { class: 'check-ico', 'aria-hidden': 'true' }),
         el('div', {}, el('strong', {}, '發現原始資料'), el('p', {}, '交接包裡出現了這次上傳檔案的原始值。請先看清楚再決定要不要交給 AI；複製或下載前會再問一次。'), list(c.red)));
     }
-    return el('div', { class: 'check check--warn' }, el('span', { class: 'check-ico', 'aria-hidden': 'true' }),
-      el('div', {}, el('strong', {}, '數字相同，請人工確認'), el('p', {}, '交接包裡有數字剛好等於某個單價或單位成本。千元整數可能只是剛好相同，不一定是外洩。'), list(c.yellow)));
+    // 只有數字巧合：安全結論照樣放第一句，巧合降成次要說明（POC範圍 第 37、88 行；交接包規格第六節）
+    return el('div', { class: 'check check--ok' }, el('span', { class: 'check-ico', 'aria-hidden': 'true' }),
+      el('div', {}, el('strong', {}, '自我檢查：沒有發現原始資料'), el('p', {}, conclusionMessage(c)),
+        el('details', { class: 'check-minor' },
+          el('summary', {}, coincidenceMessage(c)),
+          list(c.yellow)),
+        c.notes.length ? el('p', { class: 'check-sub' }, `另外：固定說明文字裡有 ${c.notes.length} 個數字剛好和某個單價或單位成本相同（第 ${[...new Set(c.notes.map((n) => n.line))].join('、')} 行）。那是寫死的說明文字，不是這次的資料。`) : null));
   })();
 
   const pre = el('pre', { class: 'handoff-pre', tabindex: '0', 'aria-label': '交接包全文' });
@@ -567,7 +609,8 @@ function renderTech() {
     ['對外連線次數', String(net.outbound), net.outbound ? 'bad' : 'ok'],
     ['被擋下的連線', String(net.blocked), net.blocked ? 'warn' : 'ok'],
     ['內容安全政策', csp.text, csp.on ? 'ok' : 'warn'],
-    ['瀏覽器儲存用量', `${storage} 筆`, storage ? 'bad' : 'ok'],
+    ['本網站寫入瀏覽器儲存', `${storage} 次`, storage ? 'bad' : 'ok'],
+    ['這個網址已有的瀏覽器資料', existingStorageEntries() ? `${existingStorageEntries()} 筆（不是本網站寫的，可能來自瀏覽器擴充功能）` : '0 筆', existingStorageEntries() ? 'warn' : 'ok'],
     ['統編檢查碼不符', s && !s.failed ? `${s.clean.stats.checksumFail} 家（只計數，不影響計算）` : '—'],
     ['未預期錯誤', m ? `${fmtInt(m.unexpected)} 次` : '—', m?.unexpected ? 'bad' : null],
     ['代號數', s && !s.failed ? `${s.codes.size} 個（只在這個分頁的記憶體）` : '—'],
@@ -602,7 +645,7 @@ function renderSteps() {
     upload: ok ? s.fileName : s?.failed ? '檔案沒有讀進來' : 'ERP 訂單明細 CSV',
     report: ok && !s.report.empty ? `基準日 ${s.closingDate}` : '毛利、逾期、低於成本',
     issues: ok ? `沒算進 ${s.clean.pending.length} 列 · 確認 ${s.clean.reminders.length + (s.report.empty ? 0 : s.report.remindersByDate.length)} 筆` : '沒算進報表的列與原因',
-    handoff: ok && s.handoff ? (s.handoffStale ? '已過期，請重新產生' : `已產生 · ${s.check.level === 'green' ? '檢查通過' : s.check.level === 'red' ? '發現原始資料' : '請人工確認'}`) : '只有代號與彙總數字',
+    handoff: ok && s.handoff ? (s.handoffStale ? '已過期，請重新產生' : `已產生 · ${s.check.level === 'green' ? '檢查通過' : s.check.level === 'red' ? '發現原始資料' : '檢查通過，有數字巧合'}`) : '只有代號與彙總數字',
     restore: ok && s.restore ? `還原 ${s.restore.summary.restored} 處` : '代號換回客戶名稱',
   };
   for (const [k, v] of Object.entries(notes)) { const n = $(`[data-step-note="${k}"]`); if (n) n.textContent = v; }
@@ -729,6 +772,7 @@ function gotoCustomer(key) {
 export function boot() {
   setTheme(DEFAULT_THEME);
   document.documentElement.classList.add('is-ready');
+  watchStorage();
   watchNetwork();
   bind();
   renderAll();

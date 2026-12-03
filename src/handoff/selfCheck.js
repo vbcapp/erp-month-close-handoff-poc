@@ -37,11 +37,11 @@ function lineIndexer(text) {
   };
 }
 
-function fixedRanges(segments) {
+function rangesWhere(segments, pick) {
   const ranges = [];
   let pos = 0;
   for (const s of segments) {
-    if (s.kind === 'fixed') ranges.push([pos, pos + s.text.length]);
+    if (pick(s)) ranges.push([pos, pos + s.text.length]);
     pos += s.text.length + 1;
   }
   return (at) => ranges.some(([a, b]) => at >= a && at < b);
@@ -62,7 +62,9 @@ function allIndexes(hay, needle) {
 export function selfCheck(handoff, read, clean) {
   const { text, segments } = handoff;
   const lineOf = lineIndexer(text);
-  const inFixed = fixedRanges(segments);
+  const inFixed = rangesWhere(segments, (s) => s.kind === 'fixed');
+  // 只有日期、列數、家數的資料行（例如第 2 行標題資訊）不會含價格，不拿來比對單價
+  const inNoPrice = rangesWhere(segments, (s) => s.noPrice);
   const red = [];
   const yellow = [];
   const notes = []; // 固定說明文字裡的數字剛好等於某個價格：不是這次的資料，只附註
@@ -102,6 +104,7 @@ export function selfCheck(handoff, read, clean) {
   }
   counts.price = prices.size;
   for (const m of text.matchAll(NUM_RE)) {
+    if (inNoPrice(m.index)) continue;
     const n = Number(m[0].replace(/,/g, ''));
     if (prices.has(n)) {
       const key = prices.get(n);
@@ -113,6 +116,22 @@ export function selfCheck(handoff, read, clean) {
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   const level = red.length ? 'red' : yellow.length ? 'yellow' : 'green';
   return { level, red, yellow, notes, counts, total };
+}
+
+/**
+ * 文字類檢查（客戶與聯絡資料、交易明細）都沒找到 → 安全結論一定要顯示（POC範圍 第 37、88 行）。
+ * 價格只有「數字剛好相同」時，降成次要說明，不蓋掉這句結論。
+ */
+export function conclusionMessage(check) {
+  return greenMessage(check.total);
+}
+
+/** 數字巧合的次要說明（交接包規格第六節的黃色「數字相同，請人工確認」，降級顯示） */
+export function coincidenceMessage(check) {
+  const lines = [...new Set(check.yellow.map((y) => y.line))];
+  const shown = lines.slice(0, 12).join('、');
+  const more = lines.length > 12 ? ` 等 ${lines.length} 行` : ' 行';
+  return `數字相同，請人工確認：有 ${check.yellow.length} 個彙總數字剛好和某個單價或單位成本的數值相同（第 ${shown}${more}）。交接包裡沒有單價、單位成本欄位，這些是網站算出來的千元金額或筆數，多半只是剛好相同。`;
 }
 
 /** 綠色時的固定句 */
