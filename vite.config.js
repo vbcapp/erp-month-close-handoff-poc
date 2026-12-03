@@ -1,19 +1,9 @@
 import { defineConfig } from 'vite';
 import { resolve } from 'node:path';
+import { CSP } from './csp.config.js';
 
-// 內容安全政策（CSP）：只允許載入網站自己的檔案，禁止任何對外連線。
+// 內容安全政策（CSP）：只允許載入網站自己的檔案，禁止任何對外連線。內容定義在 csp.config.js。
 // 開發模式不加（Vite 開發伺服器需要 WebSocket 熱更新），打包後的正式版一律加上。
-const CSP = [
-  "default-src 'none'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "font-src 'self'",
-  "img-src 'self' data:",
-  "connect-src 'none'",
-  "form-action 'none'",
-  "base-uri 'none'",
-  "object-src 'none'",
-].join('; ');
 
 const cspPlugin = {
   name: 'inject-csp',
