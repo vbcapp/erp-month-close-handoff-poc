@@ -124,9 +124,12 @@ export function cleanRows(read) {
   }
 
   // ---------- 3. 疑似重複列（20 欄完全相同；照算、不刪） ----------
+  // 只看有算進報表的列：這則提醒的結果是「這一列有算進報表」，沒算進報表的列已經在上面的清單裡
+  // （第三輪驗收：整份沒算進報表時，這裡不能再說「有算進報表」）
+  const notCounted = new Set(pending.filter((p) => p.scope === 'all').map((p) => p.excelRow));
   const seenRows = new Map();
   for (const row of read.rows) {
-    if (row.rowIssue) continue;
+    if (row.rowIssue || notCounted.has(row.excelRow)) continue;
     const sig = COLUMNS.map((c) => row.raw[c.key]).join('\u0001');
     if (seenRows.has(sig)) {
       const iss = makeIssue({ severity: 'warn', code: 'duplicateRow', excelRow: row.excelRow, column: LABEL.orderNo,

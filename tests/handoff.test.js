@@ -358,3 +358,27 @@ test('v2.3 5-1b：單據日期有的空白、有的寫錯 → 仍算「日期全
   assert.match(s.state.clean.fileNotices[0].found, /例如第 3 列是「七月三日」/);
   assert.deepEqual(s.state.clean.dateFailRows, [{ excelRow: 2, raw: '' }, { excelRow: 3, raw: '七月三日' }]);
 });
+
+// ---------- 第三輪驗收問題 1：整份沒算進報表時，「建議確認」不能說「有算進報表」 ----------
+
+test('日期全部讀不懂且有兩列 20 欄完全相同 → 沒有任何「有算進報表」的提醒', () => {
+  const s = createSession();
+  s.load([HEADER, row({ orderDate: '七月三日' }), row({ orderDate: '七月三日' }), row({ orderDate: '七月三日', orderNo: 'SO0007' })].join('\n'), 'x.csv');
+  assert.equal(s.state.clean.fileLevel, 'noDates');
+  assert.equal(s.state.clean.reminders.length, 0);
+});
+
+test('單位成本全部清空且有重複列 → 每一列都沒算進報表，也沒有「有算進報表」的提醒', () => {
+  const s = createSession();
+  s.load([HEADER, row({ unitCost: '' }), row({ unitCost: '' })].join('\n'), 'x.csv');
+  assert.equal(s.state.clean.fileLevel, 'noCountable');
+  assert.equal(s.state.clean.reminders.length, 0);
+});
+
+test('重複列只要有算進報表，照舊提醒（不影響原本行為）', () => {
+  const s = createSession();
+  s.load([HEADER, row(), row()].join('\n'), 'x.csv');
+  const d = s.state.clean.reminders.filter((r) => r.code === 'duplicateRow');
+  assert.equal(d.length, 1);
+  assert.equal(d[0].excelRow, 3);
+});

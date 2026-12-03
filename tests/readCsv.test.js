@@ -332,13 +332,48 @@ test('欄位順序調換＋欄名前後有空白或全形 → 仍照欄名讀', 
   assert.ok(r.issues.some((i) => i.code === 'headerOrder'));
 });
 
-test('順序調換但有一欄改名 → 不猜對應，維持照欄位順序讀並逐欄提示', () => {
+test('順序調換但有一欄改名 → 不猜對應，照欄位順序讀；20 欄都不同 → 合併成一則（v2.4）', () => {
   const lines = [HEADER.replace('單位成本', '成本'), row()];
   const r = readErpCsv(shuffleCols(lines, REVERSED));
   assert.equal(r.ok, true);
   assert.ok(!r.issues.some((i) => i.code === 'headerOrder'));
-  assert.ok(r.issues.filter((i) => i.code === 'headerName').length >= 1);
   assert.equal(r.meta.columnOrder, null);
+  assert.equal(r.meta.headerCase, 'H4');
+  // 不再逐欄列出十幾則，只有一則合併提示，明細放在收合區
+  assert.equal(r.issues.filter((i) => i.code === 'headerName').length, 0);
+  const m = r.issues.filter((i) => i.code === 'headerNames');
+  assert.equal(m.length, 1);
+  assert.equal(m[0].found, '有 20 個欄名和 ERP 訂單明細不同（第 1、2、3 欄⋯⋯，點開看明細）。');
+  assert.equal(m[0].cause, '可能匯出的不是「訂單明細」報表，或報表格式被改過。');
+  assert.equal(m[0].result, '已照欄位順序讀取，數字可能放錯欄位。');
+  assert.equal(m[0].suggestion, '請打開檔案確認這幾欄的內容；如果不對，請在 ERP 重新匯出「訂單明細」，再上傳一次。');
+  assert.equal(m[0].details.length, 20);
+  assert.match(m[0].details[0], /^第 1 欄應該是「單據日期」，檔案裡是「備註」。$/);
+});
+
+test('v2.4：H4 只有 2 欄不同 → 每欄一則（H4 句子）；剛好 3 欄 → 合併，欄號全列、不加⋯⋯', () => {
+  const two = readErpCsv(HEADER.replace('單價', '售價').replace('單位成本', '成本') + '\n' + row());
+  assert.equal(two.issues.filter((i) => i.code === 'headerName').length, 2);
+  assert.ok(!two.issues.some((i) => i.code === 'headerNames'));
+  const three = readErpCsv(HEADER.replace('單價', '售價').replace('單位成本', '成本').replace('品名', '品項') + '\n' + row());
+  const m = three.issues.filter((i) => i.code === 'headerNames');
+  assert.equal(m.length, 1);
+  assert.equal(three.issues.filter((i) => i.code === 'headerName').length, 0);
+  const cols = ['品名', '單價', '單位成本'].map((l) => COLUMNS.findIndex((c) => c.label === l) + 1);
+  assert.equal(m[0].found, `有 3 個欄名和 ERP 訂單明細不同（第 ${cols.join('、')} 欄，點開看明細）。`);
+  assert.equal(three.meta.headerMismatches.length, 3);
+});
+
+test('v2.4 5-1b：空檔（0 位元組）→ 四層寫法照規格', () => {
+  for (const input of [new Uint8Array(0), '', '  \r\n ']) {
+    const r = readErpCsv(input);
+    assert.equal(r.ok, false);
+    const f = r.issues.find((i) => i.code === 'empty');
+    assert.equal(f.found, '這個檔案是空的，沒有任何內容。');
+    assert.equal(f.cause, '可能是匯出到一半中斷，或選錯檔案。');
+    assert.equal(f.result, '這份檔案沒有算進報表。');
+    assert.equal(f.suggestion, '請重新從 ERP 匯出，再上傳一次。');
+  }
 });
 
 test('欄名重複（一欄出現兩次、另一欄不見）→ 不猜對應，維持原處理', () => {

@@ -156,7 +156,14 @@ function issueItem(i, idx, extra = null) {
     el('div', { class: 'issue-where' },
       el('span', { class: 'issue-row' }, i.excelRow ? `第 ${i.excelRow} 列` : '整份檔案'),
       i.column ? el('span', { class: 'issue-col' }, i.column) : null),
-    el('div', {}, issueBody(i), extra));
+    el('div', {}, issueBody(i), i.details?.length ? detailsList(i.details) : null, extra));
+}
+
+/** 合併提示的逐欄明細：收合，點開才看（計算規格 v2.4） */
+function detailsList(lines) {
+  return el('details', { class: 'issue-details' },
+    el('summary', {}, `看逐欄明細（${lines.length} 欄）`),
+    el('ul', {}, lines.map((t) => el('li', {}, t))));
 }
 
 function keyFields(key) {
@@ -296,11 +303,12 @@ function renderReport() {
   renderReportBody();
   // 計算規格 v2.3：H4（欄名缺少、改名或重複，照位置讀）的提示也放在報表最上方，直到重新上傳
   const s = session.state;
-  const h4 = s && !s.failed && s.read.meta?.headerCase === 'H4' ? s.read.issues.filter((i) => i.code === 'headerName') : [];
+  // 整份沒算進報表時沒有數字可以錯，不放這塊（欄名提示仍在檔案摘要）
+  const h4 = s && !s.failed && !s.clean.fileLevel && s.read.meta?.headerCase === 'H4' ? s.read.meta.headerMismatches : [];
   if (h4.length) {
     $('[data-slot="report"]').prepend(el('div', { class: 'callout callout--warn h4-banner' },
       el('strong', {}, `有 ${h4.length} 個欄名和 ERP 訂單明細不同，已照欄位順序讀取。`),
-      el('ul', { class: 'h4-list' }, h4.map((i) => el('li', {}, i.found))),
+      h4.length < 3 ? el('ul', { class: 'h4-list' }, h4.map((t) => el('li', {}, t))) : detailsList(h4),
       el('span', {}, '請打開檔案確認這幾欄的內容；如果欄位其實搬過位置，下面的數字會全部錯，請在 ERP 重新匯出「訂單明細」再上傳。')));
   }
 }

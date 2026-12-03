@@ -14,6 +14,8 @@ import { COLUMNS, DATE_RULES, FALLBACK_ENCODING, BIG5_MIN_HEADER_MATCH } from '.
 import { ISSUE_TEXT, DEFAULT_CAUSE, UNEXPECTED_ROW, UNEXPECTED_FILE, RESULT } from '../issueText.js';
 
 const EXPECTED_COLS = COLUMNS.length;
+/** 幾欄以上欄名不同就合併成一則提示（計算規格 v2.4） */
+const HEADER_MERGE_AT = 3;
 
 // ---------- 提示物件 ----------
 
@@ -275,7 +277,7 @@ export function readErpCsv(input, options = {}) {
   const meta = {
     encoding: 'UTF-8', hadBom: false, totalRecords: 0, dataRows: 0, blankRows: 0,
     columnMismatchRows: 0, rocDates: 0, fullWidthValues: 0, unexpected: 0, elapsedMs: 0,
-    columnOrder: null, headerCase: null, headerMap: null, big5HeaderMatch: null,
+    columnOrder: null, headerCase: null, headerMap: null, headerMismatches: [], big5HeaderMatch: null,
   };
   const issues = [];
   const rows = [];
@@ -376,7 +378,20 @@ function readInner(input, options, meta, issues, rows, done) {
     }
   }
   meta.headerCase = headerIssues.length ? 'H4' : 'H1';
-  issues.push(...headerIssues);
+  meta.headerMismatches = headerIssues.map((i) => i.found);
+  if (headerIssues.length >= HEADER_MERGE_AT) {
+    // 計算規格 v2.4：3 欄以上不同 → 合併成一則，逐欄明細放在這則提示的收合區
+    const cols = headerIssues.map((i) => Number(i.column.replace(/\D/g, '')));
+    const shown = cols.slice(0, 3).join('、');
+    const iss = makeIssue({
+      severity: 'warn', code: 'headerNames', excelRow: 1, column: '欄名列',
+      found: ISSUE_TEXT.headerNames.found.replace('{n}', headerIssues.length).replace('{cols}', shown).replace('{more}', cols.length > 3 ? '⋯⋯' : ''),
+    });
+    iss.details = meta.headerMismatches;
+    issues.push(iss);
+  } else {
+    issues.push(...headerIssues);
+  }
   return readRows(records, headerWidth, parsers, meta, issues, rows, done, null);
 }
 
