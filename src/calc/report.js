@@ -45,6 +45,10 @@ export function bucketLabels(sep = '～') {
  */
 export function buildReport(clean, closingDate) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  // 單據日期全部讀不懂時沒有預設基準日：沒有任何一列能算，直接回報「沒有產生報表」
+  if (!closingDate) {
+    return { empty: true, closingDate: null, baseMonth: null, afterBase: 0, pendingCount: clean.pending.length, noCountable: true };
+  }
   const baseMonth = monthOf(closingDate);
 
   // ---------- 納入範圍：單據日期不晚於基準日 ----------
@@ -60,7 +64,7 @@ export function buildReport(clean, closingDate) {
   }
 
   if (included.length === 0) {
-    return { empty: true, closingDate, baseMonth, afterBase, pendingCount: clean.pending.length };
+    return { empty: true, closingDate, baseMonth, afterBase, pendingCount: clean.pending.length, noCountable: clean.records.length === 0 };
   }
 
   const firstMonth = included.map((r) => r.month).sort()[0];

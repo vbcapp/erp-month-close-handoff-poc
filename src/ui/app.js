@@ -232,6 +232,8 @@ async function handleFile(file) {
   try {
     const buf = await file.arrayBuffer();
     session.load(new Uint8Array(buf), file.name);
+  } catch (err) {
+    session.fail(file.name, err);
   } finally {
     zone.classList.remove('is-busy');
   }
@@ -251,7 +253,10 @@ function renderFile() {
   if (!s) { slot.hidden = true; slot.replaceChildren(); return; }
   slot.hidden = false;
   const { read } = s;
-  const fileIssues = [...(read.issues || []), ...(s.clean?.fileNotices || [])];
+  // 嚴重的排前面（整份讀不了 → 有列沒算進報表 → 建議確認），同一級照原本順序
+  const RANK = { fatal: 0, error: 1, warn: 2 };
+  const fileIssues = [...(read.issues || []), ...(s.clean?.fileNotices || [])]
+    .map((i, n) => [i, n]).sort((a, b) => (RANK[a[0].severity] ?? 3) - (RANK[b[0].severity] ?? 3) || a[1] - b[1]).map(([i]) => i);
 
   if (s.failed) {
     fill(slot, el('div', { class: 'file-card is-failed enter' },
@@ -294,12 +299,22 @@ function renderReport() {
   const input = $('[data-closing]');
   const reset = $('[data-closing-reset]');
   if (!s || s.failed) { slot.replaceChildren(); note.replaceChildren(); return; }
-  input.value = s.closingDate;
+  input.value = s.closingDate || '';
   reset.hidden = s.closingDate === s.clean.defaultClosingDate;
   const r = s.report;
 
-  fill(note, `預設是檔案裡最晚單據日期（${s.clean.latestOrderDate}）所在月份的最後一天。改了基準日，下面所有數字會立刻重算。`);
+  fill(note, s.clean.latestOrderDate
+    ? `預設是檔案裡最晚單據日期（${s.clean.latestOrderDate}）所在月份的最後一天。改了基準日，下面所有數字會立刻重算。`
+    : '這份檔案沒有讀得懂的單據日期，所以沒有預設基準日。');
 
+  if (r.noCountable) {
+    // 一列都沒辦法算（例如單據日期全部讀不懂）：說清楚結果和要做什麼，不顯示任何數字
+    fill(slot, el('div', { class: 'callout callout--bad enter' },
+      el('strong', {}, `這份檔案的 ${fmtInt(s.read.meta.dataRows)} 列都沒有算進報表，所以沒有產生月結報表。`),
+      el('span', {}, '每一列的原因列在下方「資料檢查」。請到 ERP 修正後重新匯出，再上傳一次。'),
+      el('a', { class: 'callout-link', href: '#sec-issues' }, '看是哪幾列')));
+    return;
+  }
   if (r.empty) {
     fill(slot, el('div', { class: 'callout callout--warn enter' },
       el('strong', {}, `基準日 ${r.closingDate} 之前沒有任何訂單，請把基準日往後調。`),
@@ -487,6 +502,14 @@ function renderHandoff() {
   btn.textContent = s.handoffStale ? '用新的基準日重新產生' : '產生 AI 交接包';
 
   const h = s.handoff;
+  if (s.handoffStale) {
+    // 過期：舊全文不留在畫面上（避免被選取複製），只留說明和上方「用新的基準日重新產生」
+    fill(slot, el('div', { class: 'handoff-wrap enter is-stale' },
+      el('div', { class: 'callout callout--warn' },
+        el('strong', {}, '已過期，舊的交接包已收起來'),
+        el('span', {}, `這份交接包是用基準日 ${h.closingDate} 產生的，現在的基準日是 ${s.closingDate}。請按「用新的基準日重新產生」；把基準日改回 ${h.closingDate}，原本那份就會再出現。`))));
+    return;
+  }
   const c = s.check;
   const checkBox = (() => {
     if (c.level === 'green') {
@@ -511,8 +534,7 @@ function renderHandoff() {
   const pre = el('pre', { class: 'handoff-pre', tabindex: '0', 'aria-label': '交接包全文' });
   pre.textContent = h.text; // 只產生一次的字串，畫面／複製／下載都用它
 
-  fill(slot, el('div', { class: `handoff-wrap enter${s.handoffStale ? ' is-stale' : ''}` },
-    s.handoffStale ? el('div', { class: 'callout callout--warn' }, el('strong', {}, '已過期，請重新產生'), el('span', {}, `這份交接包是用基準日 ${h.closingDate} 產生的，現在的基準日是 ${s.closingDate}。`)) : null,
+  fill(slot, el('div', { class: 'handoff-wrap enter' },
     checkBox,
     el('div', { class: 'term' },
       el('div', { class: 'term-bar' },
@@ -520,8 +542,8 @@ function renderHandoff() {
         el('span', { class: 'term-name' }, handoffFileName(h.closingDate)),
         el('span', { class: 'term-meta' }, `${h.stats.lines} 行 · ${fmtInt(h.stats.chars)} 字 · ${h.stats.customers} 個代號`),
         el('span', { class: 'term-actions' },
-          el('button', { type: 'button', class: 'btn btn-primary', 'data-copy-handoff': '', disabled: s.handoffStale }, '一鍵複製'),
-          el('button', { type: 'button', class: 'btn btn-ghost', 'data-download-handoff': '', disabled: s.handoffStale }, '下載 .txt'))),
+          el('button', { type: 'button', class: 'btn btn-primary', 'data-copy-handoff': '' }, '一鍵複製'),
+          el('button', { type: 'button', class: 'btn btn-ghost', 'data-download-handoff': '' }, '下載 .txt'))),
       pre)));
 }
 

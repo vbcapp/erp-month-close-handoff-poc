@@ -8,7 +8,7 @@
 
 import { COLUMNS, TAX_ID_LENGTH, AMOUNT_MISMATCH_TOLERANCE, LATEST_DATE_SUSPECT } from '../config.js';
 import { makeIssue } from '../csv/readCsv.js';
-import { PENDING_SCOPE, SCOPE_RESULT, RESULT } from '../issueText.js';
+import { PENDING_SCOPE, SCOPE_RESULT, RESULT, ISSUE_TEXT } from '../issueText.js';
 import { lastDayOfMonth, monthOf, monthDiff, fmtPrice, fmtMoney } from './util.js';
 
 const LABEL = Object.fromEntries(COLUMNS.map((c) => [c.key, c.label]));
@@ -214,6 +214,14 @@ export function cleanRows(read) {
       fileNotices.push(makeIssue({ severity: 'warn', code: 'latestDateSuspect', column: '單據日期', rawValue: latestOrderDate,
         extra: `最晚月份 ${latestMonth} 只有 ${inLatest} 列，前一個有資料的月份是 ${monthOf(prev)}` }));
     }
+  }
+
+  // ---------- 7. 一列都沒辦法算（例如單據日期全部讀不懂）→ 整份檔案層級說清楚 ----------
+  if (records.length === 0 && read.rows.length > 0) {
+    fileNotices.push(makeIssue({
+      severity: 'error', code: 'noCountable',
+      found: ISSUE_TEXT.noCountable.found.replace('{n}', read.rows.length),
+    }));
   }
 
   reminders.sort((a, b) => (a.excelRow ?? 0) - (b.excelRow ?? 0));

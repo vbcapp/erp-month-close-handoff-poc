@@ -60,7 +60,7 @@ export function makeIssue({ severity, code, excelRow = null, column = null, rawV
   return issue;
 }
 
-function unexpectedIssue(excelRow, err) {
+export function unexpectedIssue(excelRow, err) {
   return {
     severity: excelRow ? 'error' : 'fatal',
     code: excelRow ? 'unexpectedRow' : 'unexpectedFile',
@@ -347,7 +347,7 @@ function readInner(input, options, meta, issues, rows, done) {
     meta.headerMap = COLUMNS.map((col, c) => ({ label: col.label, filePos: columnOrder[c] + 1, ok: true }));
     if (big5Notice) issues.push(big5Notice);
     issues.push(makeIssue({ severity: 'warn', code: 'headerOrder', excelRow: 1, column: '欄名列' }));
-    return readRows(records, headerWidth, parsers, meta, rows, done, columnOrder);
+    return readRows(records, headerWidth, parsers, meta, issues, rows, done, columnOrder);
   }
 
   // H1（順序也相同）或 H4（有欄名缺少、多出、改名或重複）：照欄位順序讀
@@ -381,7 +381,7 @@ function readInner(input, options, meta, issues, rows, done) {
     issues.push(big5Notice);
   }
   issues.push(...headerIssues);
-  return readRows(records, headerWidth, parsers, meta, rows, done, null);
+  return readRows(records, headerWidth, parsers, meta, issues, rows, done, null);
 }
 
 /**
@@ -401,7 +401,7 @@ function matchByName(header) {
   return order.every((i) => i !== undefined) ? order : null;
 }
 
-function readRows(records, headerWidth, parsers, meta, rows, done, columnOrder) {
+function readRows(records, headerWidth, parsers, meta, issues, rows, done, columnOrder) {
   // --- 逐列讀取 ---
   for (let r = 1; r < records.length; r += 1) {
     const { excelRow, fields } = records[r];

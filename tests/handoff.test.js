@@ -264,3 +264,62 @@ test('欄位順序被調換的同一份資料：報表、交接包（代號換�
   assert.equal(unCode(b, hb.text), unCode(a, ha.text));
   assert.equal(b.state.check.level, a.state.check.level);
 });
+
+// ---------- 第二輪驗收問題 1：日期全部讀不懂時不能丟例外，要清掉上一份並說清楚 ----------
+
+const badDates = [HEADER, row({ orderDate: '日期不明' }), row({ orderDate: '日期不明', orderNo: 'SO0009' })].join('\n');
+
+test('單據日期全部讀不懂 → 不丟例外，沒有報表，說明「沒有任何一列可以算進報表」', () => {
+  const s = createSession();
+  assert.doesNotThrow(() => s.load(badDates, 'bad.csv'));
+  const st = s.state;
+  assert.equal(st.failed, false);
+  assert.equal(st.closingDate, null);
+  assert.equal(st.report.empty, true);
+  assert.equal(st.report.noCountable, true);
+  assert.equal(st.clean.pending.length, 2);
+  const n = st.clean.fileNotices.find((i) => i.code === 'noCountable');
+  assert.equal(n.found, '這份檔案有 2 列資料，但沒有任何一列可以算進報表。');
+  assert.equal(n.result, '還沒有產生報表。');
+  assert.throws(() => s.generateHandoff(NOW)); // 沒有報表就不能產生交接包（按鈕也停用）
+  // 之後手動選一個基準日也不會出錯，仍然是沒有可算的列
+  assert.doesNotThrow(() => s.setClosingDate('2026-06-30'));
+  assert.equal(s.state.report.noCountable, true);
+});
+
+test('先上傳正常檔案再上傳日期全部讀不懂的檔案 → 上一份的報表與交接包都清掉', () => {
+  const s = createSession();
+  s.load(FILE, 'ok.csv');
+  s.generateHandoff(NOW);
+  s.load(badDates, 'bad.csv');
+  assert.equal(s.state.fileName, 'bad.csv');
+  assert.equal(s.state.handoff, null);
+  assert.equal(s.state.report.empty, true);
+  assert.equal(s.state.codes.size, 0);
+});
+
+test('欄位順序調換又有一欄改名（v2.2 邊界例 5，照位置讀）→ 不丟例外', () => {
+  const order = COLUMNS.map((_, i) => (i * 7) % COLUMNS.length);
+  const text = FILE.split('\n').map((l) => { const f = l.split(','); return order.map((i) => f[i]).join(','); }).join('\n').replace('單價', '售價');
+  const s = createSession();
+  s.load(FILE, 'ok.csv');
+  assert.doesNotThrow(() => s.load(text, 'c.csv'));
+  assert.equal(s.state.read.meta.headerCase, 'H4');
+  assert.equal(s.state.fileName, 'c.csv');
+  assert.ok(s.state.failed || s.state.report.noCountable);
+});
+
+test('上傳時發生未預期錯誤 → 失敗狀態取代上一份，只留固定句，技術細節另外放', () => {
+  const s = createSession();
+  s.load(FILE, 'ok.csv');
+  s.generateHandoff(NOW);
+  s.fail('x.csv', new Error('測試用錯誤'));
+  assert.equal(s.state.failed, true);
+  assert.equal(s.state.fileName, 'x.csv');
+  assert.equal(s.state.report, undefined);
+  assert.equal(s.state.handoff, undefined);
+  const i = s.state.read.issues[0];
+  assert.equal(i.code, 'unexpectedFile');
+  assert.match(i.result, /沒有讀進來/);
+  assert.match(i.techDetail, /測試用錯誤/);
+});

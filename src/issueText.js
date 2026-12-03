@@ -85,6 +85,14 @@ export const ISSUE_TEXT = {
     suggestion: '請在 ERP 匯出時選擇 UTF-8，再上傳一次。',
   },
   empty: { rule: '檔案須有內容', cause: '可能是 ERP 匯出時沒有選到資料區間。', suggestion: CHECK_EXPORT_RANGE },
+  noCountable: {
+    // 讀得到資料列，但沒有任何一列能算進報表（例如單據日期全部讀不懂）。{n} 換成資料列數
+    found: '這份檔案有 {n} 列資料，但沒有任何一列可以算進報表。',
+    rule: '至少要有一列的單據日期、未稅金額等必要欄位讀得懂',
+    cause: '可能是單據日期或金額的寫法 ERP 沒有照標準匯出，或欄位錯了位置。',
+    suggestion: '請看下方「資料檢查」裡每一列的原因，到 ERP 修正後重新匯出，再上傳一次。',
+    result: '還沒有產生報表。',
+  },
   noData: { rule: '欄名下方須至少有一列訂單資料', cause: '可能是 ERP 匯出時沒有選到資料區間。', suggestion: CHECK_EXPORT_RANGE },
   delimiter: { rule: '欄位須以逗號分隔', cause: '可能是匯出時選了 Tab 分隔的文字檔。', suggestion: REEXPORT_UTF8 },
   headerCount: {

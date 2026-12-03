@@ -232,6 +232,24 @@ test('只有欄名、空檔案 → fatal', () => {
   assert.equal(readErpCsv('').ok, false);
 });
 
+// 第二輪驗收問題 2：1410531 把逐列讀取拆出去時漏傳 issues，只有欄名的檔案變成「程式沒有事先寫好原因」
+for (const [name, text] of [
+  ['只有欄名列', HEADER + '\n'],
+  ['欄名列下面只有幾列全空白', HEADER + '\n,,,,\n\n , \n'],
+  ['欄位順序調換、只有欄名列', [...HEADER.split(',')].reverse().join(',') + '\n'],
+]) {
+  test(`${name} → 專門的「只有欄名」提示，不是未預期錯誤`, () => {
+    const r = readErpCsv(text);
+    assert.equal(r.ok, false);
+    assert.equal(r.meta.unexpected, 0);
+    assert.ok(!r.issues.some((i) => i.code === 'unexpectedFile' || i.techDetail));
+    const f = r.issues.find((i) => i.code === 'noData');
+    assert.equal(f.severity, 'fatal');
+    assert.equal(f.causeKnown, true);
+    assert.match(f.found, /只有欄名/);
+  });
+}
+
 test('splitRecords：CRLF、檔尾無換行', () => {
   const { records } = splitRecords('a,b\r\nc,d');
   assert.deepEqual(records.map((r) => r.fields), [['a', 'b'], ['c', 'd']]);

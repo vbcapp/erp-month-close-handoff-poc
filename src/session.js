@@ -6,7 +6,7 @@
 // 切換主題不會呼叫這裡的任何函式，所以數字、交接包、還原結果不會變。
 // ============================================================
 
-import { readErpCsv } from './csv/readCsv.js';
+import { readErpCsv, unexpectedIssue } from './csv/readCsv.js';
 import { cleanRows } from './calc/clean.js';
 import { buildReport } from './calc/report.js';
 import { assignCodes } from './pseudo/codes.js';
@@ -28,6 +28,24 @@ export function createSession() {
 
     /** 讀一份新檔案（會取代上一份；代號重新產生） */
     load(bytes, fileName = '') {
+      try {
+        return this.loadInner(bytes, fileName);
+      } catch (err) {
+        // 程式沒預料到的錯誤：上一份檔案的報表、交接包一律清掉，畫面顯示固定句（計算規格 5-1）
+        return this.fail(fileName, err);
+      }
+    },
+
+    /** 上傳失敗（讀檔前就出錯也用這個）：清掉上一份，只留失敗說明 */
+    fail(fileName, err) {
+      s = {
+        fileName, failed: true,
+        read: { ok: false, rows: [], issues: [unexpectedIssue(null, err)], meta: null },
+      };
+      return s;
+    },
+
+    loadInner(bytes, fileName) {
       const t0 = now();
       const read = readErpCsv(bytes);
       if (!read.ok) {
