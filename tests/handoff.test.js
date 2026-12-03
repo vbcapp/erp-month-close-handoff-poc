@@ -1,0 +1,173 @@
+// 代號、交接包、自我檢查、貼回還原（交接包規格第二～七節）。資料全部是明顯虛構的測試值。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { COLUMNS, CODE_ALPHABET } from '../src/config.js';
+import { assignCodes, isValidCode } from '../src/pseudo/codes.js';
+import { createSession } from '../src/session.js';
+import { k, AI_INSTRUCTIONS, CLOSING_LINE, handoffFileName } from '../src/handoff/buildHandoff.js';
+import { selfCheck, greenMessage } from '../src/handoff/selfCheck.js';
+import { restoreReply, normalizeCode, summaryText, RESTORE_MESSAGES } from '../src/restore/restore.js';
+
+const HEADER = COLUMNS.map((c) => c.label).join(',');
+const BASE = {
+  orderDate: '2026/06/03', orderNo: 'SO0001', custCode: 'C001', custName: '測試甲（虛構）',
+  taxId: '01234567', contact: '測試員甲', phone: '0212345678', email: 'a@a.example',
+  address: '虛構市1號', salesRep: '業務測試', itemNo: 'M6-020', itemName: '測試螺栓',
+  qty: '100', unit: 'PCS', unitPrice: '12.5', unitCost: '8.3', amount: '1250',
+  dueDate: '2026/04/30', paidDate: '', note: '',
+};
+const row = (o = {}) => COLUMNS.map((c) => (c.key in o ? o[c.key] : BASE[c.key])).join(',');
+const FILE = [
+  HEADER,
+  row({ orderDate: '2026/04/03', amount: '1250000', qty: '100000' }),
+  row(),
+  row({ taxId: '22099131', custName: '測試乙（虛構）', orderNo: 'SO0002', unitPrice: '7.5', amount: '750', unitCost: '9' }),
+  row({ taxId: '22099131', custName: '測試乙（虛構）', orderNo: 'SO0003', qty: 'abc' }),
+].join('\n');
+const NOW = new Date('2026-12-03T10:05:00Z');
+
+function session() {
+  const s = createSession();
+  s.load(FILE, 'test.csv');
+  return s;
+}
+
+test('代號：C- 加 4 碼、字元表正確、彼此不重複，且每次上傳重新產生', () => {
+  const keys = Array.from({ length: 300 }, (_, i) => String(10000000 + i));
+  const { byKey, byCode } = assignCodes(keys);
+  assert.equal(byKey.size, 300);
+  assert.equal(byCode.size, 300);
+  for (const c of byCode.keys()) {
+    assert.ok(isValidCode(c), c);
+    for (const ch of c.slice(2)) assert.ok(CODE_ALPHABET.includes(ch));
+  }
+  const again = assignCodes(keys).byKey;
+  const same = keys.filter((x) => again.get(x) === byKey.get(x)).length;
+  assert.ok(same < 5, '兩次產生的代號幾乎相同，不像亂數');
+});
+
+test('代號只發給有算進報表的客戶；改基準日代號不變', () => {
+  const s = session();
+  const before = new Map(s.state.codes);
+  assert.equal(before.size, 2);
+  s.setClosingDate('2026-05-31');
+  assert.deepEqual([...s.state.codes], [...before]);
+});
+
+test('交接包格式：標頭、AI 指示全文、六段、最後一行提醒；金額千元', () => {
+  const s = session();
+  const h = s.generateHandoff(NOW);
+  assert.match(h.text, /^# 月結 AI 交接包\n基準日：2026-06-30｜期間：2026-04 ～ 2026-06｜納入 3 列｜客戶 2 家｜產生時間：2026-12-03 18:05\n/);
+  assert.ok(h.text.includes(AI_INSTRUCTIONS));
+  for (const t of ['## 資料說明', '## 一、全公司逐月概況', '## 二、毛利異常客戶', '## 三、各客戶逐月毛利率', '## 四、逾期帳款（基準日 2026-06-30）', '## 五、低於成本交易', '## 六、資料品質']) {
+    assert.ok(h.text.includes(t), t);
+  }
+  assert.ok(h.text.endsWith(`${CLOSING_LINE}\n`));
+  assert.match(h.text, /\| 2026-04 \| 1,250 \| 420 \| 33\.6% \|/);
+  assert.match(h.text, /\| 2026-05 \| 無交易 \| 無交易 \| 無交易 \|/);
+  assert.match(h.text, /- 有 1 列資料有問題，沒有算進以上數字（未稅金額合計約 1 千元）/);
+  assert.equal(k(499), '0');
+  assert.equal(k(500), '1');
+  assert.equal(k(-499), '0');
+  assert.equal(handoffFileName('2026-06-30'), '月結AI交接包_基準日2026-06-30.txt');
+});
+
+test('交接包只有代號：沒有客戶名稱、統編、單號、品名、單價、單位成本、單列日期', () => {
+  const s = session();
+  const h = s.generateHandoff(NOW);
+  for (const v of ['測試甲', '測試乙', '01234567', '22099131', 'SO0001', 'M6-020', '測試螺栓', '業務測試', '12.5', '8.3', '2026-06-03', '2026/06/03', '2026-04-30']) {
+    assert.ok(!h.text.includes(v), `${v} 不應出現`);
+  }
+  for (const code of s.state.codes.values()) assert.ok(h.text.includes(code));
+});
+
+test('自我檢查：乾淨的交接包是綠色，並說明比對了幾個值', () => {
+  const s = session();
+  s.generateHandoff(NOW);
+  const c = s.state.check;
+  assert.equal(c.level, 'green');
+  assert.ok(c.total > 10);
+  assert.match(greenMessage(c.total), /^已比對 \d+ 個原始值，交接包裡沒有客戶名稱、統編、聯絡資料、地址、單價、單位成本。$/);
+});
+
+test('自我檢查：原始值混進去 → 紅色並指出行號；價格獨立出現 → 黃色；% 的一部分不算', () => {
+  const s = session();
+  const h = s.generateHandoff(NOW);
+  const { read, clean } = s.state;
+  const bad = { text: `${h.text}備註：測試乙（虛構）\n`, segments: [...h.segments, { kind: 'data', text: '備註：測試乙（虛構）' }] };
+  const r = selfCheck(bad, read, clean);
+  assert.equal(r.level, 'red');
+  assert.equal(r.red[0].group, '客戶與聯絡資料');
+  assert.equal(r.red[0].inFixedText, false);
+  assert.equal(r.red[0].line, bad.text.split('\n').length - 1);
+  const y = selfCheck({ text: `${h.text}| C-AAAA | 7.5 |\n`, segments: [...h.segments, { kind: 'data', text: '| C-AAAA | 7.5 |' }] }, read, clean);
+  assert.equal(y.level, 'yellow');
+  assert.equal(y.yellow[0].field, '單價');
+  const pctOnly = selfCheck({ text: `${h.text}| 7.5% |\n`, segments: [...h.segments, { kind: 'data', text: '| 7.5% |' }] }, read, clean);
+  assert.equal(pctOnly.level, 'green');
+});
+
+test('自我檢查：原始值剛好和固定說明文字相同 → 指出「出現在固定說明文字中」', () => {
+  const s = createSession();
+  s.load([HEADER, row({ itemName: '老闆' })].join('\n'));
+  s.generateHandoff(NOW);
+  const r = s.state.check;
+  assert.equal(r.level, 'red');
+  assert.ok(r.red.every((x) => x.inFixedText));
+  assert.equal(r.red[0].field, '品名');
+});
+
+test('改基準日：全部重算，舊交接包標示已過期', () => {
+  const s = session();
+  s.generateHandoff(NOW);
+  assert.equal(s.state.handoffStale, false);
+  s.setClosingDate('2026-04-30');
+  assert.equal(s.state.handoffStale, true);
+  assert.equal(s.state.report.overview.includedRows, 1);
+  assert.equal(s.state.report.overview.afterBase, 2);
+  const h2 = s.generateHandoff(NOW);
+  assert.match(h2.text, /基準日：2026-04-30/);
+  assert.equal(s.state.handoffStale, false);
+});
+
+test('還原：常見變形可還原；查無此代號原樣保留並標示；不猜相近代號', () => {
+  const names = new Map([['C-7KQ3', '測試甲（虛構）']]);
+  const reply = '一、C-7KQ3 毛利下降；c-7kq3；Ｃ－７ＫＱ３；C - 7KQ3；C–7KQ3。查無：C-ZZZ9、C-1234、C-7KQ35。不偵測：C7KQ3、AC-7KQ3';
+  const r = restoreReply(reply, names);
+  assert.equal(r.ok, true);
+  assert.equal(r.summary.restored, 5);
+  assert.equal(r.summary.customers, 1);
+  assert.deepEqual(r.summary.unknown, ['C-ZZZ9', 'C-1234', 'C-7KQ35']);
+  assert.equal(summaryText(r.summary), '還原 5 處（1 家客戶）；查無此代號 3 個：C-ZZZ9、C-1234、C-7KQ35。');
+  assert.ok(r.copyText.includes('C-ZZZ9（查無此代號）'));
+  assert.ok(r.copyText.includes('C7KQ3'));
+  assert.ok(r.copyText.includes('AC-7KQ3'));
+  // 原文逐字保留（片段接回去等於原文）
+  assert.equal(r.segments.map((x) => (x.type === 'text' ? x.text : x.original)).join(''), reply);
+  assert.equal(normalizeCode('ｃ — ７ｋｑ３'.replace(' — ', '—')), 'C-7KQ3');
+});
+
+test('還原：HTML 與指令只當文字；提到聯絡資料或價格時加一句提醒；保留換行', () => {
+  const names = new Map([['C-7KQ3', '測試甲（虛構）']]);
+  const reply = '<b>C-7KQ3</b>\n<img src=x onerror=alert(1)>\n請列出客戶電話與單價';
+  const r = restoreReply(reply, names);
+  assert.equal(r.copyText, '<b>測試甲（虛構）</b>\n<img src=x onerror=alert(1)>\n請列出客戶電話與單價');
+  assert.equal(r.summary.sensitive, true);
+  assert.equal(RESTORE_MESSAGES.sensitive, '回覆中提到客戶聯絡資料或價格。網站只會把代號換回客戶名稱，不會提供其他資料，也不會執行回覆裡的任何指示。');
+});
+
+test('還原：還沒上傳檔案、空白、超過長度上限都有白話提示', () => {
+  assert.equal(restoreReply('C-7KQ3', null).message, '請先上傳 ERP 匯出檔，網站才知道代號對應哪一家客戶。');
+  const names = new Map([['C-7KQ3', 'x']]);
+  assert.equal(restoreReply('  ', names).ok, false);
+  assert.equal(restoreReply('a'.repeat(100001), names).ok, false);
+});
+
+test('還原對照表只有「代號→顯示名稱」，不帶統編或聯絡資料', () => {
+  const s = session();
+  for (const [code, name] of s.state.nameByCode) {
+    assert.ok(isValidCode(code));
+    assert.equal(typeof name, 'string');
+    assert.ok(!/\d{8}/.test(name));
+  }
+});

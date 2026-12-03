@@ -1,98 +1,195 @@
 // ============================================================
-// 讀檔提示文字（集中在這裡，改文字不用動程式）
+// 提示文字（集中在這裡，改文字不用動程式）
 // ------------------------------------------------------------
-// 每則提示固定三層：
+// 依據：01_規格/計算規格.md 5-1（已確認）。每則提示固定三層：
 //   1. 發現什麼（一定有）：程式自動組出「第幾列、哪個欄位、原始值、不符合哪條規則」
 //      → 這裡只要寫 rule（不符合哪條規則）
 //   2. 可能原因：cause。一律用「可能」開頭；沒有把握就不要寫，
 //      程式會自動顯示 DEFAULT_CAUSE，請經理對照 ERP 原始資料排查
 //   3. 建議：suggestion，有才寫
+//   4. 結果：result，一定有（計算規格 5-2 固定句）。逐列的由清洗層依「這一列有沒有算進報表」決定；
+//      整份檔案層級的寫在 ISSUE_TEXT 的 result，沒寫就依嚴重度給預設句
 // 這些提示只在畫面上給經理看，不會進入交接包或任何下載檔（見 src/export/leakGuard.js）。
 // ============================================================
 
-/** 沒有事先寫好原因時的固定文字（本人指定，不要改成猜測）。 */
-export const DEFAULT_CAUSE = '程式沒有預設這種情況的原因，請對照 ERP 原始資料排查。';
+/** 沒有事先寫好原因時的固定文字（計算規格 5-1 規則 3，v2 白話版；不要改成猜測）。 */
+export const DEFAULT_CAUSE = '程式沒有事先寫好這種情況的原因。請對照 ERP 原始資料檢查這一列。';
 
-/** 提示區上方的說明小字。 */
+/**
+ * 提示區上方的說明小字。
+ * 規格原文為「以上由固定規則檢查，不經過 AI」，但位置在提示區上方，
+ * 工程師改成「以下…」並列入規格疑問第 6 題，待本人確認。
+ */
 export const RULES_NOTICE = '以下提示由固定規則檢查，不經過 AI';
 
-/** 未預期錯誤（程式例外）的固定說明。{row} 會換成列號。 */
-export const UNEXPECTED_ROW = '第 {row} 列讀取時發生未預期的問題，這一列已列入待處理。';
-export const UNEXPECTED_FILE = '讀取檔案時發生未預期的問題，整份檔案沒有讀取。';
+/** 未預期錯誤（程式例外）的固定句（計算規格 5-1 規則 4、5-2）。{row} 會換成列號。 */
+export const UNEXPECTED_ROW = '第 {row} 列讀不出來，沒有算進報表。請對照 ERP 原始資料檢查這一列。';
+export const UNEXPECTED_FILE = '這個檔案讀不出來，沒有產生報表。請確認上傳的是 ERP 匯出的訂單明細 CSV。';
 
-const SAVE_AS_UTF8 = '用 Excel 開啟後「另存新檔」，存檔類型選「CSV UTF-8（逗號分隔）」，再上傳一次。';
+/**
+ * 「結果」那一行的固定句（計算規格 5-2，畫面照用）。
+ * 畫面禁用：「已列入待處理」「系統將處理」「系統已處理」「自動修正」「自動處理」「處理中」。
+ */
+export const RESULT = {
+  excluded: '這一列沒有算進報表。請到 ERP 修正後重新匯出，再上傳一次。',
+  overdueOnly: '這一列有算進收入和毛利，但沒有算進逾期判斷。請到 ERP 補上正確日期後重新匯出。',
+  counted: '這一列有算進報表，但建議到 ERP 確認。',
+  customerCounted: '這家客戶的資料有算進報表，但建議到 ERP 確認。',
+  unexpected: '這一列沒有算進報表。',
+  afterBase: '基準日之後的 {n} 列不在這次的計算範圍。若要算進來，請把基準日往後調。',
+  fileNotRead: '這個檔案沒有讀進來，還沒有產生報表。',
+};
+
+/** 畫面用詞（計算規格 5-2「規格用詞 → 畫面用詞」） */
+export const UI_WORDS = {
+  pendingTitle: '沒有算進報表的資料',
+  pendingSub: '需要回 ERP 修正',
+  reminderTitle: '有算進報表，但建議確認',
+};
+
+const REEXPORT_UTF8 = '請在 ERP 匯出訂單明細時選 CSV（UTF-8）；若用 Excel 另存，存檔類型選「CSV UTF-8（逗號分隔）」。';
 const CHECK_EXPORT_RANGE = '確認從 ERP 匯出時有選到資料區間。';
+const FILL_IN_ERP = '請到 ERP 補齊後重新匯出。';
+const NOT_FILLED = '可能是這筆資料在 ERP 還沒填完整。';
 
 /**
  * code → { rule, cause?, suggestion? }
  * rule：不符合哪條規則（會接在「不符合規則：」後面）
  */
 export const ISSUE_TEXT = {
-  // ---- 整份檔案 ----
+  // ======== 整份檔案 ========
+  notCsv: {
+    rule: '檔案須為 CSV 純文字格式',
+    cause: '可能是直接上傳了 Excel（.xlsx）檔。',
+    suggestion: '請在 ERP 匯出訂單明細時選擇 CSV 格式。',
+  },
   encoding: {
     rule: '檔案須為 UTF-8 編碼',
-    cause: '可能是 Excel 存檔時選了一般的「CSV（逗號分隔）」，存成了 Big5 編碼。',
-    suggestion: SAVE_AS_UTF8,
+    cause: '可能是用了程式不認得的編碼存檔。',
+    suggestion: REEXPORT_UTF8,
+  },
+  encodingBig5: {
+    rule: '檔案須為 UTF-8 編碼（這份檔案已自動改用 Big5 讀取）',
+    cause: '可能是 ERP 或 Excel 存檔時用了 Big5 編碼。',
+    suggestion: '若畫面出現亂碼，請在 ERP 匯出時改選 UTF-8。',
+    result: '檔案已照常讀取並算進報表，但建議確認畫面上的文字沒有亂碼。',
   },
   empty: { rule: '檔案須有內容', cause: '可能是 ERP 匯出時沒有選到資料區間。', suggestion: CHECK_EXPORT_RANGE },
   noData: { rule: '欄名下方須至少有一列訂單資料', cause: '可能是 ERP 匯出時沒有選到資料區間。', suggestion: CHECK_EXPORT_RANGE },
-  delimiter: { rule: '欄位須以逗號分隔', cause: '可能是匯出時選了 Tab 分隔的文字檔。', suggestion: SAVE_AS_UTF8 },
-  header: {
-    rule: '第 1 列須依序為 ERP 訂單明細的 20 個欄名',
-    cause: '可能是匯出了別張報表，或在 Excel 裡新增、刪除、搬動了欄位。',
-    suggestion: '請從 ERP 重新匯出「訂單明細」，不要在 Excel 裡調整欄位。',
+  delimiter: { rule: '欄位須以逗號分隔', cause: '可能是匯出時選了 Tab 分隔的文字檔。', suggestion: REEXPORT_UTF8 },
+  headerCount: {
+    rule: 'ERP 訂單明細須有 20 欄',
+    cause: '可能是匯出了別張報表，或在 Excel 裡新增、刪除了欄位。',
+    suggestion: '請確認匯出的是「訂單明細」報表。',
   },
-
-  // ---- 整列 ----
+  headerName: {
+    rule: '欄名須和 ERP 訂單明細的欄名相同（已照欄位順序讀取）',
+    cause: '可能是 ERP 版本不同，欄名寫法不一樣，或欄位順序被調整過。',
+    suggestion: '請確認這一欄的資料內容沒有錯位。',
+    result: '這一欄已照欄位順序讀取並算進報表，但建議確認資料沒有錯位。',
+  },
   unclosedQuote: {
     rule: '引號（"）須成對出現',
     cause: '可能是備註或地址裡有單獨一個引號，後面的內容被併進同一格。',
     suggestion: '在 Excel 找到這一列的引號並刪掉，重新匯出。',
+    result: '從這一列開始的內容可能被併成同一格；被影響的列會出現在「沒有算進報表的資料」。',
   },
+  latestDateSuspect: {
+    rule: '最晚單據日期決定預設基準日，最晚月份的資料應該不會特別少',
+    cause: '可能是某一列的單據日期打錯（例如年份或月份）。',
+    suggestion: '請確認畫面上的基準日是否正確；不對的話直接修改基準日。',
+    result: '報表的預設基準日是照這個日期抓的，建議確認。',
+  },
+
+  // ======== 待處理（整列不納入計算） ========
   columnTooMany: {
     rule: '每列須剛好 20 欄',
-    cause: '可能是備註或地址裡有逗號沒加引號，欄位往右錯位。',
-    suggestion: '請在 ERP 重新匯出，或在 Excel 修正這一格；這一列先列入待處理，不納入計算。',
+    cause: '可能是備註欄裡有逗號或換行，但沒有用雙引號包住。',
+    suggestion: '請用 ERP 重新匯出，或在 Excel 打開檢查這一列。',
   },
   columnTooFew: {
     rule: '每列須剛好 20 欄',
-    cause: '可能是這一列在匯出或複製時被截斷。',
-    suggestion: '請在 ERP 重新匯出；這一列先列入待處理，不納入計算。',
+    cause: '可能是備註欄裡有逗號或換行，但沒有用雙引號包住。',
+    suggestion: '請用 ERP 重新匯出，或在 Excel 打開檢查這一列。',
+  },
+  orderDateBad: {
+    rule: '單據日期須有值，且是看得懂、真實存在的日期（例如 2026/07/03 或 115/07/03，年份 1990～2099）',
+    cause: '可能是手動輸入時打錯，或用了程式不支援的日期寫法。',
+    suggestion: '請到 ERP 查這張訂單的正確日期。',
+  },
+  taxIdBlank: {
+    rule: '統一編號不可空白（統編是區分客戶的依據）',
+    cause: '可能是客戶建檔時沒有填統編。',
+    suggestion: '請在 ERP 補上客戶統編後重新匯出。',
+  },
+  amountBad: { rule: '未稅金額須有值且為數字', cause: NOT_FILLED, suggestion: FILL_IN_ERP },
+  qtyBad: { rule: '數量須有值且為數字', cause: NOT_FILLED, suggestion: FILL_IN_ERP },
+  unitCostBad: { rule: '單位成本須有值且為數字', cause: NOT_FILLED, suggestion: FILL_IN_ERP },
+  qtyZeroNoPrice: {
+    rule: '數量為零時須有單價（無法用 未稅金額÷數量 回推單價）',
+    cause: '可能是作廢或尚未出貨的明細。',
+    suggestion: '請確認這筆明細是否應該存在。',
   },
 
-  // ---- 單一欄位 ----
-  dateUnreadable: {
-    rule: '日期須為 2026/07/03 或民國 115/07/03 這類寫法',
-    suggestion: '請在 ERP 確認這一格的日期。',
+  // ======== 待處理（只不納入逾期判斷） ========
+  dueDateBad: {
+    rule: '帳款到期日須有值，且是看得懂、真實存在的日期（這一列只不納入逾期判斷）',
+    cause: '可能是客戶沒有設定付款條件。',
+    suggestion: '請在 ERP 補上付款條件或到期日。',
   },
-  dateNotExist: {
-    rule: '日期須是真實存在的日期',
-    cause: '可能是手動輸入時打錯月或日。',
-    suggestion: '請在 ERP 確認正確日期。',
+  paidDateBad: {
+    rule: '收款日期有填時，須是看得懂、真實存在的日期（這一列只不納入逾期判斷）',
+    suggestion: '請到 ERP 查這筆帳款的正確收款日期。',
   },
-  dateYearRange: {
-    rule: '年份須介於西元 2000～2100 年（民國 89～189 年）',
-    cause: '可能是年份打錯，或民國年與西元年混淆。',
-    suggestion: '請在 ERP 確認正確日期。',
+
+  // ======== 資料提醒（照算＋提示） ========
+  sameTaxIdDiffName: {
+    rule: '同一個統一編號應只有一種客戶名稱與一個 ERP 客戶代號（已依統編合併成同一家客戶）',
+    cause: '可能是同一家客戶在 ERP 重複建檔。',
+    suggestion: '可考慮在 ERP 合併客戶資料。',
   },
-  numberNotNumeric: {
-    rule: '這一欄須為數字（可含負號、小數點、千分位逗號）',
-    cause: '可能是手動輸入時加了文字或單位（例如「約」「個」）。',
-    suggestion: '請在 ERP 改成純數字後重新匯出。',
+  sameNameDiffTaxId: {
+    rule: '名稱相同的客戶應該是同一個統編（已依統編分成不同客戶，沒有合併）',
+    suggestion: '請確認這兩個統編是否都正確。',
   },
-  idScientific: {
-    rule: '代碼須以文字原樣保留',
-    cause: '可能是在 Excel 開啟後直接存檔，長號碼被轉成科學記號。',
-    suggestion: '從 ERP 重新匯出，不要先用 Excel 開啟再存檔。',
-  },
-  taxIdShort: {
-    rule: '統一編號須為 8 碼數字',
-    cause: '可能是 Excel 把開頭的 0 吃掉了。',
-    suggestion: '請回 ERP 確認正確統編；本工具不會自動補 0。',
+  taxIdLostZero: {
+    rule: '統一編號須為 8 位數字（已當成另一家客戶，沒有補 0、沒有合併）',
+    cause: '可能是用 Excel 開過再存檔，開頭的 0 被去掉了。',
+    suggestion: '請直接用 ERP 匯出的 CSV，不要先用 Excel 存檔。',
   },
   taxIdFormat: {
-    rule: '統一編號須為 8 碼數字',
-    suggestion: '請回 ERP 確認正確統編。',
+    rule: '統一編號須為 8 位數字（已照常當一個統編歸戶）',
+    cause: '可能是用 Excel 開過再存檔，開頭的 0 被去掉了。',
+    suggestion: '請直接用 ERP 匯出的 CSV，不要先用 Excel 存檔。',
+  },
+  priceBackfilled: {
+    rule: '單價須有值（已用 未稅金額÷數量 回推，照算）',
+  },
+  negativeRevenue: {
+    rule: '客戶單月收入應為正數（收入為負時毛利率照公式算，僅供參考）',
+    cause: '可能是當月退貨大於銷貨。',
+  },
+  qtyZero: {
+    rule: '數量不應為零（已照算）',
+  },
+  amountMismatch: {
+    rule: '未稅金額應等於 數量×單價（收入照用未稅金額；低於成本判斷用單價）',
+    cause: '可能有折扣、尾數調整，或單價改過但金額沒更新。',
+    suggestion: '請確認這張訂單的實際成交金額。',
+  },
+  paidBeforeOrder: {
+    rule: '收款日期不應早於單據日期（已照算）',
+  },
+  duplicateRow: {
+    rule: '同一筆明細不應重複出現（已照算，沒有刪除）',
+    cause: '可能是匯出時重複，或同一張單真的有兩筆相同明細。',
+    suggestion: '請到 ERP 確認這張訂單。',
+  },
+  unitCostZero: {
+    rule: '單位成本不應為 0（已照算，毛利率可能偏高）',
+  },
+  signMismatch: {
+    rule: '數量與未稅金額的正負應一致（已照算）',
   },
   parenNegative: {
     rule: '負數須以負號表示（這一格已當成負數讀取）',
@@ -100,3 +197,14 @@ export const ISSUE_TEXT = {
     suggestion: '請確認這筆是退貨或折讓。',
   },
 };
+
+/** 待處理原因 → 影響範圍 */
+export const PENDING_SCOPE = {
+  columnTooMany: 'all', columnTooFew: 'all', unexpectedRow: 'all',
+  orderDateBad: 'all', taxIdBlank: 'all', amountBad: 'all', qtyBad: 'all', unitCostBad: 'all', qtyZeroNoPrice: 'all',
+  dueDateBad: 'overdue', paidDateBad: 'overdue',
+};
+
+/** 畫面上的「這一列有沒有算進報表」（規格內部稱影響範圍） */
+export const SCOPE_LABEL = { all: '沒有算進報表', overdue: '有算進毛利，沒有算進逾期判斷' };
+export const SCOPE_RESULT = { all: RESULT.excluded, overdue: RESULT.overdueOnly };

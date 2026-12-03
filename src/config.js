@@ -1,9 +1,13 @@
 // ============================================================
 // 設定檔：所有「之後可能要改的規則」都集中在這裡
 // ------------------------------------------------------------
-// 改這個檔案就能調整：欄位對應、日期怎麼認、基準日預設、異常門檻。
-// 程式其他地方不要寫死這些值，一律從這裡讀。
+// 改這個檔案就能調整：欄位對應、日期怎麼認、基準日預設、異常門檻、
+// 交接包單位、代號格式。程式其他地方不要寫死這些值，一律從這裡讀。
+// 依據：01_規格/計算規格.md 第九節「集中設定」。
 // ============================================================
+
+/** 版本號（顯示在技術檢查面板） */
+export const APP_VERSION = '0.2.0';
 
 /**
  * ERP「訂單明細」匯出的 20 個欄位，順序固定（第一列是欄名）。
@@ -11,8 +15,9 @@
  * - label：CSV 第一列的欄名（ERP 改欄名時改這裡）
  * - type：
  *     'date'   日期，西元或民國年都吃，轉成 YYYY-MM-DD
- *     'number' 數字，全形數字、千分位逗號都會轉成一般數字
- *     'id'     代碼類文字，一律當文字，保留前導零（統編、單號、電話…）
+ *     'number' 數字，全形數字、千分位逗號、NT$ 都會處理
+ *     'taxid'  統一編號：去掉所有空白、全形轉半形，不補零、不刪字
+ *     'id'     代碼類文字，一律當文字，保留前導零（單號、電話…）
  *     'text'   一般文字，只去掉前後空白
  */
 export const COLUMNS = [
@@ -20,7 +25,7 @@ export const COLUMNS = [
   { key: 'orderNo',     label: '訂單單號',   type: 'id' },
   { key: 'custCode',    label: '客戶代號',   type: 'id' },
   { key: 'custName',    label: '客戶名稱',   type: 'text' },
-  { key: 'taxId',       label: '統一編號',   type: 'id' },
+  { key: 'taxId',       label: '統一編號',   type: 'taxid' },
   { key: 'contact',     label: '聯絡人',     type: 'text' },
   { key: 'phone',       label: '聯絡電話',   type: 'id' },
   { key: 'email',       label: 'Email',      type: 'text' },
@@ -38,26 +43,56 @@ export const COLUMNS = [
   { key: 'note',        label: '備註',       type: 'text' },
 ];
 
-/** 統一編號應有的碼數。只用來「提醒」，不會因為碼數不對就刪資料。 */
+/** 統一編號應有的碼數。碼數不對只提醒，照常當一個統編歸戶。 */
 export const TAX_ID_LENGTH = 8;
 
+/** 讀檔：UTF-8 讀不了時改用這個編碼（台灣 ERP 常見 Big5）。設成 null 就不自動轉碼。 */
+export const FALLBACK_ENCODING = 'big5';
+
 /**
- * 日期判讀規則
- * - 年份 1～3 碼視為民國年（加 1911）；4 碼視為西元年
- * - 合理年份範圍：超出範圍的日期會列進待處理，不自動猜
+ * 日期判讀規則（計算規格 3-1）
+ * - 年份 2～3 碼視為民國年（加 1911）；4 碼視為西元年；8 碼純數字＝西元 YYYYMMDD；7 碼＝民國 YYYMMDD
+ * - 換算後年份不在範圍內 → 無法判斷
  */
 export const DATE_RULES = {
   rocOffset: 1911,
-  minYear: 2000,
-  maxYear: 2100,
+  minYear: 1990,
+  maxYear: 2099,
 };
 
-// ------------------------------------------------------------
-// 以下等規格（01_規格/）定版後再填，目前只是占位，程式尚未使用
-// ------------------------------------------------------------
+// ---------------- 計算口徑（計算規格第六節） ----------------
 
-/** 結帳基準日預設規則（題目預設：檔案中最晚單據日期所在月份的最後一天）。待規格定版。 */
+/** 結帳基準日預設：檔案中最晚單據日期所在月份的最後一天（題目規定）。 */
 export const CLOSING_DATE_RULE = 'lastDayOfLatestOrderMonth';
 
-/** 異常門檻（毛利率掉多少算異常、逾期幾天算嚴重…）。待規格定版。 */
-export const THRESHOLDS = {};
+/** 毛利異常客戶（計算規格 6-3） */
+export const MARGIN_ALERT = {
+  dropPoints: 5,        // A 掉幅：基準月比比較期低幾個百分點以上（含）
+  compareMonths: 2,     // 比較期：基準月之前幾個日曆月合併計算
+  lowMarginPct: 10,     // B 偏低：基準月毛利率低於幾 %
+};
+
+/** 逾期天數分級（計算規格 6-4）：1～30、31～60、61～90、90 天以上 */
+export const OVERDUE_BUCKETS = [30, 60, 90];
+
+/** 未稅金額與「數量×單價」差距超過幾元就提醒（計算規格 4-13） */
+export const AMOUNT_MISMATCH_TOLERANCE = 1;
+
+/** 最晚日期疑似打錯：最晚月份只有幾列以下，且和前一個有資料的月份隔超過幾個月（計算規格 4-21） */
+export const LATEST_DATE_SUSPECT = { maxRows: 3, gapMonths: 1 };
+
+// ---------------- 交接包與代號（交接包規格、欄位處理表） ----------------
+
+/** 交接包金額單位：千元，四捨五入取整 */
+export const HANDOFF_AMOUNT_UNIT = 1000;
+
+/** 假名代號：前綴＋幾碼，字元表去掉容易看錯的 0、1、I、L、O */
+export const CODE_PREFIX = 'C-';
+export const CODE_LENGTH = 4;
+export const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+
+/** 貼回還原：AI 回覆長度上限（字） */
+export const RESTORE_MAX_CHARS = 100000;
+
+/** 貼回的回覆裡出現這些字眼，就提醒「網站不會提供聯絡資料或價格」 */
+export const SENSITIVE_WORDS = ['電話', '手機', 'Email', 'email', '信箱', '地址', '統編', '聯絡人', '單價', '成本'];

@@ -10,8 +10,8 @@
 // 提示內容只給畫面顯示，不得進入交接包或下載檔（見 src/export/leakGuard.js）。
 // ============================================================
 
-import { COLUMNS, TAX_ID_LENGTH, DATE_RULES } from '../config.js';
-import { ISSUE_TEXT, DEFAULT_CAUSE, UNEXPECTED_ROW, UNEXPECTED_FILE } from '../issueText.js';
+import { COLUMNS, DATE_RULES, FALLBACK_ENCODING } from '../config.js';
+import { ISSUE_TEXT, DEFAULT_CAUSE, UNEXPECTED_ROW, UNEXPECTED_FILE, RESULT } from '../issueText.js';
 
 const EXPECTED_COLS = COLUMNS.length;
 
@@ -40,7 +40,9 @@ function buildFound({ excelRow, column, rawValue, rule, extra }) {
   return `${head}${extra ? `，${extra}` : ''}，不符合規則：${rule}。`;
 }
 
-export function makeIssue({ severity, code, excelRow = null, column = null, rawValue = null, extra = '', found, techDetail }) {
+const DEFAULT_RESULT = { fatal: RESULT.fileNotRead, error: RESULT.excluded, warn: RESULT.counted };
+
+export function makeIssue({ severity, code, excelRow = null, column = null, rawValue = null, extra = '', found, techDetail, result }) {
   const text = ISSUE_TEXT[code] || {};
   const issue = {
     severity,
@@ -52,6 +54,7 @@ export function makeIssue({ severity, code, excelRow = null, column = null, rawV
     cause: text.cause || DEFAULT_CAUSE,
     causeKnown: Boolean(text.cause),
     suggestion: text.suggestion || '',
+    result: result || text.result || DEFAULT_RESULT[severity] || RESULT.counted,
   };
   if (techDetail) issue.techDetail = techDetail;
   return issue;
@@ -68,6 +71,7 @@ function unexpectedIssue(excelRow, err) {
     cause: DEFAULT_CAUSE,
     causeKnown: false,
     suggestion: '',
+    result: excelRow ? RESULT.unexpected : RESULT.fileNotRead,
     techDetail: `${err?.name || 'Error'}: ${err?.message || String(err)}`,
   };
 }
@@ -80,14 +84,26 @@ function unexpectedIssue(excelRow, err) {
  */
 export function decodeBytes(bytes) {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  // Excel（.xlsx）其實是 ZIP 壓縮檔，開頭是 PK
+  if (u8.length >= 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04) {
+    return { ok: false, error: makeIssue({ severity: 'fatal', code: 'notCsv', extra: '內容是壓縮檔格式，不是純文字' }) };
+  }
   const hadBom = u8.length >= 3 && u8[0] === 0xef && u8[1] === 0xbb && u8[2] === 0xbf;
   try {
     // fatal: 遇到不是 UTF-8 的位元組就丟錯，不默默換成亂碼
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(u8);
-    return { ok: true, text: stripBom(text), hadBom };
-  } catch {
-    return { ok: false, error: makeIssue({ severity: 'fatal', code: 'encoding', extra: '用 UTF-8 讀取會出現亂碼' }) };
+    return { ok: true, text: stripBom(text), hadBom, encoding: 'UTF-8' };
+  } catch { /* 往下試退路編碼 */ }
+  if (FALLBACK_ENCODING) {
+    try {
+      const text = new TextDecoder(FALLBACK_ENCODING, { fatal: true }).decode(u8);
+      return {
+        ok: true, text: stripBom(text), hadBom: false, encoding: FALLBACK_ENCODING.toUpperCase(),
+        notice: makeIssue({ severity: 'warn', code: 'encodingBig5', extra: '用 UTF-8 讀取會出現亂碼' }),
+      };
+    } catch { /* 也不是 Big5 */ }
   }
+  return { ok: false, error: makeIssue({ severity: 'fatal', code: 'encoding', extra: '用 UTF-8 讀取會出現亂碼' }) };
 }
 
 function stripBom(text) {
@@ -162,12 +178,11 @@ export function parseNumber(rawIn) {
   if (raw === '') return { value: null, empty: true };
   let s = toHalfWidth(unwrapExcelText(raw));
   const wasFullWidth = s !== raw;
-  s = s.replace(/\s+/g, '');
+  // 去掉空白、NT$、$、千分位逗號（計算規格 3-2）
+  s = s.replace(/\s+/g, '').replace(/^NT\$/i, '').replace(/^\$/, '').replace(/,/g, '');
   let negByParen = false;
   const paren = /^\((.*)\)$/.exec(s);
-  if (paren) { s = paren[1]; negByParen = true; }
-  // 千分位逗號：只在「數字,三位數字」的位置拿掉
-  if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+  if (paren) { s = paren[1].replace(/^NT\$/i, '').replace(/^\$/, ''); negByParen = true; }
   if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(s)) return { value: null, fail: 'numberNotNumeric' };
   let value = Number(s);
   if (negByParen) value = -value;
@@ -179,12 +194,11 @@ export function parseNumber(rawIn) {
 export function parseDate(rawIn) {
   const raw = trimAll(rawIn ?? '');
   if (raw === '') return { value: null, empty: true };
-  let s = toHalfWidth(raw).replace(/^民國\s*/, '');
-  s = s.replace(/\s+\d{1,2}:\d{2}(:\d{2})?$/, ''); // Excel 有時會帶時間
+  // 只支援計算規格 3-1 列出的寫法；「2026年7月3日」「民國…」預設不支援（可改）
+  const s = toHalfWidth(raw).replace(/\s+\d{1,2}:\d{2}(:\d{2})?$/, ''); // Excel 有時會帶時間
 
   let match;
-  if (!((match = /^(\d{1,4})[/\-.](\d{1,2})[/\-.](\d{1,2})$/.exec(s))
-     || (match = /^(\d{1,4})年(\d{1,2})月(\d{1,2})日?$/.exec(s))
+  if (!((match = /^(\d{2,4})[/\-.](\d{1,2})[/\-.](\d{1,2})$/.exec(s))
      || (match = /^(\d{4})(\d{2})(\d{2})$/.exec(s))
      || (match = /^(\d{3})(\d{2})(\d{2})$/.exec(s)))) { // 民國 7 碼，例如 1150703
     return { value: null, fail: 'dateUnreadable' };
@@ -212,12 +226,21 @@ export function parseId(rawIn) {
   return { value: s, wasFullWidth: s !== raw };
 }
 
+/** 統一編號：去掉所有空白、全形轉半形；不補零、不刪字、不驗檢查碼（計算規格 3-3）。 */
+export function parseTaxId(rawIn) {
+  const raw = trimAll(rawIn ?? '');
+  if (raw === '') return { value: null, empty: true };
+  const s = toHalfWidth(unwrapExcelText(raw)).replace(/[\s\u3000]+/g, '');
+  if (/^\d(\.\d+)?E\+\d+$/i.test(s)) return { value: null, fail: 'idScientific' };
+  return { value: s, wasFullWidth: s !== raw.replace(/[\s\u3000]+/g, '') };
+}
+
 export function parseText(rawIn) {
   const raw = trimAll(rawIn ?? '');
   return raw === '' ? { value: null, empty: true } : { value: raw };
 }
 
-const PARSERS = { date: parseDate, number: parseNumber, id: parseId, text: parseText };
+const PARSERS = { date: parseDate, number: parseNumber, taxid: parseTaxId, id: parseId, text: parseText };
 
 // ---------- 4. 主流程 ----------
 
@@ -227,12 +250,20 @@ function normalizeHeader(s) {
 
 /**
  * 讀一份 ERP 訂單明細 CSV。
+ * 回傳：
+ * - issues：整份檔案層級的提示（編碼、欄名、引號…），fatal 表示整份沒讀
+ * - rows：每一筆資料列 { excelRow, raw, values, fails, parenKeys, rowIssue? }
+ *     fails：讀不懂的欄位 { key: { code, raw } }（下一層決定要不要列待處理）
+ *     rowIssue：整列讀不了（欄數不符、未預期錯誤）
  * @param {string|ArrayBuffer|Uint8Array} input  檔案文字或位元組
- * @param {{ parsers?: Partial<typeof PARSERS> }} [options]  parsers 只給測試用（模擬未預期錯誤）
+ * @param {{ parsers?: object }} [options]  parsers 只給測試用（模擬未預期錯誤）
  */
 export function readErpCsv(input, options = {}) {
   const t0 = now();
-  const meta = { hadBom: false, totalRecords: 0, dataRows: 0, blankRows: 0, rocDates: 0, fullWidthValues: 0, unexpected: 0, elapsedMs: 0 };
+  const meta = {
+    encoding: 'UTF-8', hadBom: false, totalRecords: 0, dataRows: 0, blankRows: 0,
+    columnMismatchRows: 0, rocDates: 0, fullWidthValues: 0, unexpected: 0, elapsedMs: 0,
+  };
   const issues = [];
   const rows = [];
   const done = (ok) => { meta.elapsedMs = Math.round((now() - t0) * 10) / 10; return { ok, rows: ok ? rows : [], issues, meta }; };
@@ -256,7 +287,8 @@ function readInner(input, options, meta, issues, rows, done) {
   } else {
     const dec = decodeBytes(input);
     if (!dec.ok) { issues.push(dec.error); return done(false); }
-    text = dec.text; meta.hadBom = dec.hadBom;
+    text = dec.text; meta.hadBom = dec.hadBom; meta.encoding = dec.encoding;
+    if (dec.notice) issues.push(dec.notice);
   }
 
   if (text.trim() === '') {
@@ -267,10 +299,10 @@ function readInner(input, options, meta, issues, rows, done) {
   const { records, unclosedQuoteRow } = splitRecords(text);
   meta.totalRecords = records.length;
   if (unclosedQuoteRow) {
-    issues.push(makeIssue({ severity: 'error', code: 'unclosedQuote', excelRow: unclosedQuoteRow, extra: '有引號開頭但沒有結束' }));
+    issues.push(makeIssue({ severity: 'warn', code: 'unclosedQuote', excelRow: unclosedQuoteRow, extra: '有引號開頭但沒有結束' }));
   }
 
-  // --- 欄名檢查 ---
+  // --- 欄名檢查（計算規格二：欄數不是 20 → 停止；欄名不同 → 提示並照順序讀） ---
   const header = records[0].fields;
   // Excel 有時會在每一列尾端多加幾個空欄。記下欄名列的原始寬度：
   // 只有「和欄名列一樣寬、而且多出來的都是空白」的資料列才當成正常，
@@ -281,21 +313,22 @@ function readInner(input, options, meta, issues, rows, done) {
     issues.push(makeIssue({ severity: 'fatal', code: 'delimiter', excelRow: 1, extra: '整列只有一格且含 Tab 字元' }));
     return done(false);
   }
-  const mismatches = [];
-  for (let c = 0; c < Math.max(EXPECTED_COLS, header.length); c += 1) {
-    const want = COLUMNS[c]?.label;
-    const got = trimAll(header[c] ?? '');
-    if (normalizeHeader(got) !== normalizeHeader(want)) {
-      mismatches.push(`第 ${c + 1} 欄原始值「${got || '（空白）'}」應為「${want || '（不應有這一欄）'}」`);
-    }
-  }
-  if (mismatches.length) {
-    const list = mismatches.slice(0, 3).join('；') + (mismatches.length > 3 ? `；另有 ${mismatches.length - 3} 欄不同` : '');
+  if (header.length !== EXPECTED_COLS) {
     issues.push(makeIssue({
-      severity: 'fatal', code: 'header', excelRow: 1, column: '欄名列',
-      found: `第 1 列（欄名列）共 ${header.length} 欄，${list}，不符合規則：${ISSUE_TEXT.header.rule}。`,
+      severity: 'fatal', code: 'headerCount', excelRow: 1, column: '欄名列',
+      found: `這個檔案有 ${header.length} 欄，不符合規則：${ISSUE_TEXT.headerCount.rule}。`,
     }));
     return done(false);
+  }
+  for (let c = 0; c < EXPECTED_COLS; c += 1) {
+    const want = COLUMNS[c].label;
+    const got = trimAll(stripBom(header[c] ?? ''));
+    if (normalizeHeader(got) !== normalizeHeader(want)) {
+      issues.push(makeIssue({
+        severity: 'warn', code: 'headerName', excelRow: 1, column: `第 ${c + 1} 欄`,
+        rawValue: got || '（空白）', extra: `應該是「${want}」`,
+      }));
+    }
   }
 
   // --- 逐列讀取 ---
@@ -304,15 +337,13 @@ function readInner(input, options, meta, issues, rows, done) {
     if (fields.every((f) => trimAll(f) === '')) { meta.blankRows += 1; continue; }
     meta.dataRows += 1;
     try {
-      rows.push(readRow(excelRow, fields, headerWidth, parsers, meta, issues));
+      const row = readRow(excelRow, fields, headerWidth, parsers, meta);
+      if (row.rowIssue && row.rowIssue.code.startsWith('column')) meta.columnMismatchRows += 1;
+      rows.push(row);
     } catch (err) {
       // 程式沒預料到的錯誤：這一列列入待處理，技術細節只放技術檢查面板
       meta.unexpected += 1;
-      const iss = unexpectedIssue(excelRow, err);
-      issues.push(iss);
-      const raw = {};
-      COLUMNS.forEach((col, c) => { raw[col.key] = fields[c] ?? ''; });
-      rows.push({ excelRow, values: Object.fromEntries(COLUMNS.map((col) => [col.key, null])), raw, issues: [iss], unreadable: true });
+      rows.push({ excelRow, raw: rawOf(fields), values: emptyValues(), fails: {}, parenKeys: [], rowIssue: unexpectedIssue(excelRow, err) });
     }
   }
 
@@ -323,16 +354,21 @@ function readInner(input, options, meta, issues, rows, done) {
   return done(true);
 }
 
-function readRow(excelRow, fieldsIn, headerWidth, parsers, meta, issues) {
+function rawOf(fields) {
+  const raw = {};
+  COLUMNS.forEach((col, c) => { raw[col.key] = trimAll(fields[c] ?? ''); });
+  return raw;
+}
+function emptyValues() {
+  return Object.fromEntries(COLUMNS.map((col) => [col.key, null]));
+}
+
+function readRow(excelRow, fieldsIn, headerWidth, parsers, meta) {
   let fields = fieldsIn;
   if (headerWidth > EXPECTED_COLS && fields.length === headerWidth
       && fields.slice(EXPECTED_COLS).every((f) => trimAll(f) === '')) {
     fields = fields.slice(0, EXPECTED_COLS);
   }
-
-  const rowIssues = [];
-  const raw = {};
-  const values = {};
 
   if (fields.length !== EXPECTED_COLS) {
     const tooMany = fields.length > EXPECTED_COLS;
@@ -340,47 +376,34 @@ function readRow(excelRow, fieldsIn, headerWidth, parsers, meta, issues) {
     const shownRaw = tooMany
       ? fields.slice(EXPECTED_COLS).map((f) => trimAll(f)).join('，')
       : trimAll(fields[fields.length - 1] ?? '');
-    rowIssues.push(makeIssue({
-      severity: 'error',
-      code: tooMany ? 'columnTooMany' : 'columnTooFew',
-      excelRow,
-      column: tooMany ? `第 ${EXPECTED_COLS + 1} 欄以後（多出來的欄）` : `第 ${fields.length} 欄（最後一欄）`,
-      rawValue: shownRaw || '（空白）',
-      extra: `這一列共 ${fields.length} 欄`,
-    }));
-    COLUMNS.forEach((col, c) => { raw[col.key] = fields[c] ?? ''; values[col.key] = null; });
-    issues.push(...rowIssues);
-    return { excelRow, values, raw, issues: rowIssues, unreadable: true };
+    return {
+      excelRow, raw: rawOf(fields), values: emptyValues(), fails: {}, parenKeys: [],
+      rowIssue: makeIssue({
+        severity: 'error',
+        code: tooMany ? 'columnTooMany' : 'columnTooFew',
+        excelRow,
+        column: tooMany ? `第 ${EXPECTED_COLS + 1} 欄以後（多出來的欄）` : `第 ${fields.length} 欄（最後一欄）`,
+        rawValue: shownRaw || '（空白）',
+        extra: `這一列共 ${fields.length} 欄`,
+      }),
+    };
   }
 
+  const raw = {};
+  const values = {};
+  const fails = {};
+  const parenKeys = [];
   COLUMNS.forEach((col, c) => {
     const cell = fields[c];
-    raw[col.key] = cell;
+    raw[col.key] = trimAll(cell ?? '');
     const res = parsers[col.type](cell);
-    values[col.key] = res.value;
-    const shown = trimAll(cell ?? '');
-    if (res.fail) {
-      rowIssues.push(makeIssue({ severity: 'error', code: res.fail, excelRow, column: col.label, rawValue: shown }));
-    }
+    values[col.key] = res.value ?? null;
+    if (res.fail) fails[col.key] = { code: res.fail, raw: raw[col.key] };
     if (res.isRoc) meta.rocDates += 1;
     if (res.wasFullWidth) meta.fullWidthValues += 1;
-    if (res.negByParen) {
-      rowIssues.push(makeIssue({ severity: 'warn', code: 'parenNegative', excelRow, column: col.label, rawValue: shown }));
-    }
+    if (res.negByParen) parenKeys.push(col.key);
   });
-
-  // 統編碼數提醒（不刪、不補零）
-  const tid = values.taxId;
-  if (tid != null && !new RegExp(`^\\d{${TAX_ID_LENGTH}}$`).test(tid)) {
-    const lostZero = /^\d+$/.test(tid) && tid.length < TAX_ID_LENGTH;
-    rowIssues.push(makeIssue({
-      severity: 'warn', code: lostZero ? 'taxIdShort' : 'taxIdFormat', excelRow, column: '統一編號',
-      rawValue: trimAll(raw.taxId), extra: `共 ${tid.length} 碼`,
-    }));
-  }
-
-  issues.push(...rowIssues);
-  return { excelRow, values, raw, issues: rowIssues };
+  return { excelRow, raw, values, fails, parenKeys };
 }
 
 function now() {
