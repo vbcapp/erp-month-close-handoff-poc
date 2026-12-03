@@ -1,0 +1,166 @@
+/* ============================================================
+   主題 B｜精密儀表（預設）
+   冷灰底、石墨頂列、安全橘點綴、等寬數字。像工廠裡一台校準好的量測儀：
+   每個數字對齊、每個狀態有燈號。適合會議投影。
+   ============================================================ */
+[data-theme='b'] {
+  --bg: #eceff2;
+  --bg-pattern: none;
+  --surface: #ffffff;
+  --surface-solid: #ffffff;
+  --surface-2: #f6f8fa;
+  --ink: #141920;
+  --ink-2: #47515c;
+  --ink-3: #78828d;
+  --line: #d5dbe1;
+  --line-2: #e7ebef;
+  --accent: #e0560a;
+  --accent-hover: #c74b07;
+  --accent-ink: #b44507;
+  --accent-soft: #fdeee4;
+  --accent-line: #f3c4a6;
+  --on-accent: #ffffff;
+  --ok: #18865a; --ok-soft: #dff3e9; --ok-line: #b5e0cb;
+  --warn: #a86a00; --warn-soft: #fbf1d9; --warn-line: #ecd59c;
+  --bad: #c2311b; --bad-soft: #fbe6e1; --bad-line: #f1c2b8;
+  --focus: #e0560a;
+  --code-ink: #2c5a78;
+  --row-hover: #f3f6f9;
+  --row-hover-solid: #f3f6f9;
+  --base-col: rgba(224, 86, 10, .05);
+  --track: #e3e7eb;
+  --rs-bg: #e3eef6; --rs-bg-hover: #cfe2f0; --rs-line: #2c5a78;
+
+  --font-ui: 'IBM Plex Sans', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+  --font-display: 'IBM Plex Sans', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+  --font-num: 'IBM Plex Mono', 'PingFang TC', 'Microsoft JhengHei', monospace;
+  --fs: 14.5px;
+
+  --ease: cubic-bezier(.22, .8, .24, 1);
+  --radius: 10px;
+  --radius-sm: 7px;
+  --shadow: 0 1px 2px rgba(20, 30, 40, .05), 0 8px 24px -18px rgba(20, 30, 40, .28);
+  --shadow-lg: 0 24px 48px -24px rgba(10, 15, 20, .55);
+  --gutter: 24px;
+  --bar-h: 60px;
+  --sec-gap: 56px;
+
+  --bar-bg: #161a1f;
+  --bar-ink: #e9edf1;
+  --bar-ink-2: #8d98a4;
+  --bar-line: #0d1013;
+  --switch-bg: #232931; --switch-line: #313a45; --switch-ink: #9aa5b1; --switch-ink-on: #161a1f; --switch-on: #e9edf1;
+
+  --dz-bg: #f7f9fb;
+  --dz-line: #b7c0ca;
+
+  --term-bg: #161a1f;
+  --term-line: #2a313a;
+  --term-ink: #dfe6ec;
+  --term-ink-2: #8d98a4;
+  --term-dot: #39424d;
+  --term-font: 13.5px/1.8 'IBM Plex Mono', 'PingFang TC', 'Microsoft JhengHei', monospace;
+
+  --tech-bg: #161a1f; --tech-line: #2a313a; --tech-ink: #e9edf1; --tech-ink-2: #8d98a4;
+  --toast-bg: #161a1f; --toast-ink: #e9edf1;
+  color-scheme: light;
+}
+
+/* ---------- 頂列：石墨＋燈號儀表 ---------- */
+[data-theme='b'] .glyph { display: none; }
+[data-theme='b'] .bolt { width: 28px; height: 28px; }
+[data-theme='b'] .bolt polygon { fill: none; stroke: var(--accent); stroke-width: 2; }
+[data-theme='b'] .bolt circle { fill: none; stroke: var(--bar-ink); stroke-width: 1.6; }
+[data-theme='b'] .brand-t { font-size: 15px; }
+[data-theme='b'] .status { gap: 2px; background: #232931; border: 1px solid #2f3742; border-radius: 8px; padding: 3px; }
+[data-theme='b'] .status-item { padding: 4px 12px; font-size: 12.5px; color: #a9b3bd; }
+[data-theme='b'] .status-item + .status-item { border-left: 1px solid #2f3742; }
+[data-theme='b'] .status-v { color: #4fd69a; font-size: 14px; font-weight: 500; }
+[data-theme='b'] .status-v[data-tone='bad'] { color: #ff7a5c !important; }
+[data-theme='b'] .status-u { font-size: 11.5px; color: #6f7a86; }
+[data-theme='b'] .led { background: #3ccf8e; box-shadow: 0 0 0 3px rgba(60, 207, 142, .18), 0 0 10px rgba(60, 207, 142, .6); animation: b-pulse 2.6s ease-in-out infinite; }
+@keyframes b-pulse { 50% { box-shadow: 0 0 0 5px rgba(60, 207, 142, .06), 0 0 14px rgba(60, 207, 142, .35); } }
+
+/* ---------- 版面：左側步驟軌＋主內容 ---------- */
+[data-theme='b'] .shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-areas: 'steps hero' 'steps main'; grid-template-rows: auto 1fr; min-height: calc(100vh - var(--bar-h)); }
+[data-theme='b'] .hero { grid-area: hero; padding: 40px 44px 8px; max-width: 1200px; }
+[data-theme='b'] .main { grid-area: main; padding: 28px 44px 120px; max-width: 1200px; }
+[data-theme='b'] .steps { grid-area: steps; position: sticky; top: var(--bar-h); align-self: start; height: calc(100vh - var(--bar-h)); display: flex; flex-direction: column; justify-content: space-between; padding: 30px 16px 24px 22px; border-right: 1px solid var(--line); background: linear-gradient(to right, transparent, rgba(255, 255, 255, .35)); }
+[data-theme='b'] .steps ol { display: grid; gap: 4px; position: relative; }
+[data-theme='b'] .steps ol::before { content: ''; position: absolute; left: 15px; top: 20px; bottom: 20px; width: 1px; background: var(--line); }
+[data-theme='b'] .steps a { grid-template-columns: 32px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 12px; padding: 8px 8px 8px 0; border-radius: 8px; }
+[data-theme='b'] .step-n { grid-row: span 2; align-self: start; display: grid; place-items: center; width: 31px; height: 24px; margin-top: 1px; font-family: var(--font-num); font-size: 11.5px; color: var(--ink-3); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; position: relative; z-index: 1; transition: all .25s var(--ease); }
+[data-theme='b'] .step-t { font-size: 14px; color: var(--ink-2); transition: color .2s; }
+[data-theme='b'] .steps li[data-done='true'] .step-n { background: var(--surface); color: var(--ok); border-color: var(--ok-line); }
+[data-theme='b'] .steps li.is-current .step-n { background: #161a1f; color: #fff; border-color: #161a1f; box-shadow: 0 0 0 3px rgba(224, 86, 10, .18); }
+[data-theme='b'] .steps li.is-current .step-t { color: var(--ink); }
+[data-theme='b'] .steps a:hover .step-t { color: var(--ink); }
+[data-theme='b'] .steps-foot { padding: 12px; background: #e3edf4; border: 1px solid #cfdeea; border-radius: 8px; }
+
+/* ---------- 開場 ---------- */
+[data-theme='b'] .seal { display: none; }
+[data-theme='b'] .eyebrow { margin: 0 0 12px; font-family: var(--font-num); font-size: 12px; letter-spacing: .08em; color: var(--ink-3); }
+[data-theme='b'] .hero h1 { font-size: clamp(22px, 2.35vw, 30px); line-height: 1.5; font-weight: 600; letter-spacing: .005em; max-width: 30em; }
+[data-theme='b'] .hero h1 em { color: var(--accent); background: linear-gradient(transparent 68%, var(--accent-soft) 68%); }
+[data-theme='b'] .howto li { display: inline-flex; align-items: baseline; font-size: 14px; }
+[data-theme='b'] .howto b { color: var(--accent); }
+
+/* ---------- 區塊標題 ---------- */
+[data-theme='b'] .sec-h { font-size: 18px; font-weight: 600; }
+[data-theme='b'] .sec-n::before { font-family: var(--font-num); font-size: 12px; color: var(--accent-ink); border: 1px solid var(--accent-line); background: var(--accent-soft); padding: 1px 7px; border-radius: 5px; }
+[data-theme='b'] .blk-h { font-size: 15px; font-weight: 600; }
+[data-theme='b'] .block { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px 20px; margin-bottom: 14px; }
+[data-theme='b'] .two { gap: 0 14px; }
+
+/* ---------- 上傳：工程圖格線 ---------- */
+[data-theme='b'] .dropzone { background-image: linear-gradient(rgba(44, 90, 120, .07) 1px, transparent 1px), linear-gradient(90deg, rgba(44, 90, 120, .07) 1px, transparent 1px); background-size: 16px 16px; }
+[data-theme='b'] .dz-ico path { stroke: #2c5a78; stroke-width: 2; }
+[data-theme='b'] .dropzone.is-over { background-color: #fff8f3; }
+
+/* ---------- KPI：頂端色條卡片 ---------- */
+[data-theme='b'] .kpis { gap: 12px; }
+[data-theme='b'] .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 18px; overflow: hidden; }
+[data-theme='b'] .kpi::before { content: ''; position: absolute; left: 0; top: 0; right: 0; height: 3px; background: #2c5a78; }
+[data-theme='b'] .kpi--down::before, [data-theme='b'] .kpi--warn::before { background: var(--accent); }
+[data-theme='b'] .kpi--up::before { background: var(--ok); }
+[data-theme='b'] .kpi-value .num { font-size: 27px; }
+[data-theme='b'] .kpi-delta { padding: 1px 8px; border-radius: 5px; }
+[data-theme='b'] .kpi--up .kpi-delta { background: var(--ok-soft); }
+[data-theme='b'] .kpi--down .kpi-delta { background: var(--bad-soft); }
+
+/* ---------- 表格 ---------- */
+[data-theme='b'] .tbl th { font-size: 11.5px; letter-spacing: .04em; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+[data-theme='b'] .tbl td, [data-theme='b'] .tbl tbody th, [data-theme='b'] .tbl tfoot th { border-bottom: 1px solid var(--line-2); }
+[data-theme='b'] .tbl tbody tr:last-child td, [data-theme='b'] .tbl tbody tr:last-child th { border-bottom: 0; }
+[data-theme='b'] .tbl tfoot td, [data-theme='b'] .tbl tfoot th { border-top: 1px solid var(--line); background: var(--surface-2); }
+[data-theme='b'] .tbl tr.is-base th, [data-theme='b'] .tbl tr.is-base td { background: var(--base-col); }
+[data-theme='b'] .tbl tr.is-base th::after { content: '基準月'; margin-left: 8px; font-family: var(--font-ui); font-size: 10.5px; color: var(--accent-ink); border: 1px solid var(--accent-line); padding: 0 5px; border-radius: 4px; }
+[data-theme='b'] .code { color: #2c5a78; }
+[data-theme='b'] .od-bar { background-image: repeating-linear-gradient(90deg, transparent 0 9px, rgba(255, 255, 255, .9) 9px 10px); }
+[data-theme='b'] .bar-fill { background: #2c5a78; }
+[data-theme='b'] .sev-mid .bar-fill { background: var(--accent); }
+[data-theme='b'] .sev-high .bar-fill { background: var(--bad); }
+
+/* ---------- 交接包：終端機 ---------- */
+[data-theme='b'] .term .btn-primary { background: var(--accent); }
+
+/* ---------- 問題清單 ---------- */
+[data-theme='b'] .issue-row { font-size: 12.5px; padding: 1px 8px; border-radius: 5px; background: var(--bad-soft); color: var(--bad); }
+[data-theme='b'] .issue--warn .issue-row { background: var(--warn-soft); color: var(--warn); }
+
+@media (max-width: 1100px) {
+  [data-theme='b'] .shell { grid-template-columns: 196px minmax(0, 1fr); }
+  [data-theme='b'] .hero, [data-theme='b'] .main { padding-left: 28px; padding-right: 28px; }
+}
+@media (max-width: 900px) {
+  [data-theme='b'] .shell { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'hero' 'main'; }
+  [data-theme='b'] .steps { display: none; }
+  [data-theme='b'] .hero { padding: 26px 16px 4px; }
+  [data-theme='b'] .main { padding: 20px 16px 100px; }
+  [data-theme='b'] .bar-in { padding: 0 12px; gap: 10px; }
+  [data-theme='b'] .status-item { padding: 4px 8px; }
+}
+@media (max-width: 560px) {
+  [data-theme='b'] .kpi-value .num { font-size: 22px; }
+  [data-theme='b'] .kpi { padding: 14px 14px; }
+}

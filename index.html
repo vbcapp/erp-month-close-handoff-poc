@@ -1,15 +1,156 @@
 <!doctype html>
-<html lang="zh-Hant-TW">
+<html lang="zh-Hant-TW" data-theme="b">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>月結交接包｜設計方向選擇（第一階段）</title>
+  <meta name="referrer" content="no-referrer" />
+  <title>月結交接包｜ERP 訂單明細 → 月結報表 → AI 交接包</title>
+  <script type="module" src="./src/ui/main.js"></script>
 </head>
 <body>
-  <h1>第一階段：兩個視覺方向</h1>
-  <ul>
-    <li><a href="./design/a/">方向 A｜帳冊</a></li>
-    <li><a href="./design/b/">方向 B｜精密儀表</a></li>
-  </ul>
+  <header class="bar">
+    <div class="bar-in">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="bolt" viewBox="0 0 32 32"><polygon points="16,3 27,9.5 27,22.5 16,29 5,22.5 5,9.5" /><circle cx="16" cy="16" r="5.2" /></svg>
+          <span class="glyph">結</span>
+        </span>
+        <span class="brand-txt"><span class="brand-t">月結交接包</span><span class="brand-s">ERP 訂單明細 · 本機處理工具</span></span>
+      </div>
+
+      <div class="status" role="status" aria-live="polite" aria-label="安全狀態">
+        <span class="status-item status-local"><span class="led" aria-hidden="true"></span><span>本機處理</span></span>
+        <span class="status-item"><span class="status-l">對外連線</span><b class="status-v" data-live="outbound">0</b><span class="status-u">次</span></span>
+        <span class="status-item status-storage"><span class="status-l">瀏覽器儲存</span><b class="status-v" data-live="storage">0</b><span class="status-u">筆</span></span>
+      </div>
+
+      <div class="theme-switch" role="group" aria-label="畫面主題">
+        <button type="button" data-theme-btn="a" aria-pressed="false" title="帳冊：紙本帳冊的質感">帳冊</button>
+        <button type="button" data-theme-btn="b" aria-pressed="true" title="精密儀表：適合投影">儀表</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <section class="hero reveal" aria-labelledby="hero-h">
+      <div class="hero-text">
+        <p class="eyebrow">ERP 訂單明細 → 月結報表 → AI 交接包</p>
+        <h1 id="hero-h">把 ERP 訂單明細拖進來，在<em>這台電腦</em>上算好月結報表，再產生一份不含客戶名稱與價格的 AI 交接包。</h1>
+        <ol class="howto">
+          <li><b>①</b>上傳匯出檔</li>
+          <li><b>②</b>看月結報表</li>
+          <li><b>③</b>複製交接包給 AI，再把回覆貼回來還原</li>
+        </ol>
+        <p class="assure"><span class="assure-ico" aria-hidden="true"></span>檔案只在這個瀏覽器分頁裡處理，不會上傳；關閉分頁就清除。</p>
+      </div>
+      <div class="seal" aria-hidden="true"><span>本機</span><span>處理</span></div>
+    </section>
+
+    <nav class="steps" aria-label="步驟">
+      <ol>
+        <li data-step="upload"><a href="#sec-upload"><span class="step-n" data-a="壹" data-b="01"></span><span class="step-t">上傳匯出檔</span><span class="step-d" data-step-note="upload">ERP 訂單明細 CSV</span></a></li>
+        <li data-step="report"><a href="#sec-report"><span class="step-n" data-a="貳" data-b="02"></span><span class="step-t">月結報表</span><span class="step-d" data-step-note="report">毛利、逾期、低於成本</span></a></li>
+        <li data-step="issues"><a href="#sec-issues"><span class="step-n" data-a="參" data-b="03"></span><span class="step-t">資料檢查</span><span class="step-d" data-step-note="issues">沒算進報表的列與原因</span></a></li>
+        <li data-step="handoff"><a href="#sec-handoff"><span class="step-n" data-a="肆" data-b="04"></span><span class="step-t">AI 交接包</span><span class="step-d" data-step-note="handoff">只有代號與彙總數字</span></a></li>
+        <li data-step="restore"><a href="#sec-restore"><span class="step-n" data-a="伍" data-b="05"></span><span class="step-t">貼回還原</span><span class="step-d" data-step-note="restore">代號換回客戶名稱</span></a></li>
+      </ol>
+      <p class="steps-foot">原始資料與代號對照表只在這個分頁的記憶體裡，關掉分頁就消失。</p>
+    </nav>
+
+    <main class="main">
+      <!-- 壹 上傳 -->
+      <section id="sec-upload" class="sec reveal" aria-labelledby="up-h">
+        <div class="sec-head">
+          <h2 id="up-h" class="sec-h"><span class="sec-n" data-a="壹" data-b="01"></span>上傳 ERP 匯出檔</h2>
+          <span class="hint">CSV · 20 欄 · UTF-8 或 Big5</span>
+        </div>
+        <label class="dropzone" data-dropzone tabindex="0">
+          <input type="file" accept=".csv,text/csv" data-file class="sr-only" />
+          <svg class="dz-ico" viewBox="0 0 48 48" aria-hidden="true"><path d="M12 6h17l9 9v27H12z" /><path d="M29 6v9h9" /><path class="dz-arrow" d="M24 34V21m-5 5 5-5 5 5" /></svg>
+          <span class="dz-text">
+            <span class="dz-main">把 CSV 檔拖到這裡，或<u>點一下選擇檔案</u></span>
+            <span class="dz-sub">民國年、全形數字、帶 BOM 都看得懂；統編與單號會保留開頭的 0</span>
+          </span>
+        </label>
+        <div class="file-result" data-slot="file" hidden></div>
+      </section>
+
+      <!-- 貳 月結報表 -->
+      <section id="sec-report" class="sec" aria-labelledby="rp-h" data-needs-data hidden>
+        <div class="sec-head">
+          <h2 id="rp-h" class="sec-h"><span class="sec-n" data-a="貳" data-b="02"></span>月結報表</h2>
+          <div class="closing">
+            <label for="closing-date">結帳基準日</label>
+            <input id="closing-date" type="date" data-closing />
+            <button type="button" class="btn btn-quiet" data-closing-reset hidden>回到預設</button>
+          </div>
+        </div>
+        <p class="closing-note" data-slot="closing-note"></p>
+        <div data-slot="report"></div>
+      </section>
+
+      <!-- 參 資料檢查 -->
+      <section id="sec-issues" class="sec" aria-labelledby="is-h" data-needs-data hidden>
+        <div class="sec-head">
+          <h2 id="is-h" class="sec-h"><span class="sec-n" data-a="參" data-b="03"></span>資料檢查</h2>
+          <span class="hint">有問題的列不會被補零或硬合併</span>
+        </div>
+        <div data-slot="issues"></div>
+      </section>
+
+      <!-- 肆 AI 交接包 -->
+      <section id="sec-handoff" class="sec" aria-labelledby="ho-h" data-needs-data hidden>
+        <div class="sec-head">
+          <h2 id="ho-h" class="sec-h"><span class="sec-n" data-a="肆" data-b="04"></span>AI 交接包</h2>
+          <span class="hint">只有代號與彙總數字 · 畫面＝複製＝下載</span>
+        </div>
+        <div class="handoff-start" data-slot="handoff-start">
+          <p>按下產生後，網站會把這份報表整理成一段純文字：最前面是給 AI 的指示，中間是算好的數字，所有客戶都只用代號表示。產生後會立刻比對原始資料，確認裡面沒有客戶名稱和價格。</p>
+          <button type="button" class="btn btn-primary btn-lg" data-make-handoff>產生 AI 交接包</button>
+        </div>
+        <div data-slot="handoff"></div>
+      </section>
+
+      <!-- 伍 貼回還原 -->
+      <section id="sec-restore" class="sec" aria-labelledby="rs-h">
+        <div class="sec-head">
+          <h2 id="rs-h" class="sec-h"><span class="sec-n" data-a="伍" data-b="05"></span>貼回 AI 回覆，換回客戶名稱</h2>
+          <span class="hint">回覆一律當純文字，不執行任何內容</span>
+        </div>
+        <div class="restore-in">
+          <label class="sr-only" for="reply">AI 回覆</label>
+          <textarea id="reply" data-reply rows="7" spellcheck="false" placeholder="把 AI 的回覆貼在這裡，再按「還原」。代號（例如 C-7KQ3）會換回這次上傳檔案裡的客戶名稱。"></textarea>
+          <div class="restore-actions">
+            <span class="hint" data-reply-count>0 字</span>
+            <button type="button" class="btn btn-primary" data-restore>還原</button>
+          </div>
+        </div>
+        <div data-slot="restore"></div>
+      </section>
+
+      <footer class="foot">
+        <div class="foot-row">
+          <button type="button" class="btn btn-quiet" data-clear>清除這次資料</button>
+          <span class="hint">所有計算都在這個瀏覽器分頁完成，網站不連任何伺服器、不呼叫 AI。</span>
+        </div>
+        <details class="tech" data-tech>
+          <summary><span>技術檢查資訊（給測試人員）</span><span class="chev" aria-hidden="true"></span></summary>
+          <div class="tech-body" data-slot="tech"></div>
+        </details>
+      </footer>
+    </main>
+  </div>
+
+  <dialog class="confirm" data-confirm>
+    <form method="dialog">
+      <h3 data-confirm-title>確認</h3>
+      <p data-confirm-text></p>
+      <div class="confirm-actions">
+        <button value="cancel" class="btn btn-quiet">取消</button>
+        <button value="ok" class="btn btn-danger" data-confirm-ok>仍要繼續</button>
+      </div>
+    </form>
+  </dialog>
+  <div class="toast" role="status" aria-live="polite" data-toast></div>
 </body>
 </html>

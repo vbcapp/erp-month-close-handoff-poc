@@ -32,8 +32,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: resolve(import.meta.dirname, 'index.html'),
-        a: resolve(import.meta.dirname, 'design/a/index.html'),
-        b: resolve(import.meta.dirname, 'design/b/index.html'),
       },
     },
   },
