@@ -239,3 +239,28 @@ test('基準月沒有交易：交接包第二節說明無法判斷，不寫成�
   const sec2 = h.text.split('## 二、')[1].split('## 三、')[0];
   assert.match(sec2, /基準月沒有任何交易，無法判斷毛利異常。/);
 });
+
+test('欄位順序被調換的同一份資料：報表、交接包（代號換回客戶後）、自我檢查都和原順序完全相同', () => {
+  const lines = FILE.split('\n');
+  const order = COLUMNS.map((_, i) => (i * 7) % COLUMNS.length); // 7 和 20 互質 → 一定是 20 欄的重排
+  assert.equal(new Set(order).size, COLUMNS.length);
+  const shuffled = lines.map((l) => { const f = l.split(','); return order.map((i) => f[i]).join(','); }).join('\n');
+
+  const a = createSession(); a.load(FILE, 'test.csv');
+  const b = createSession(); b.load(shuffled, 'test.csv');
+  assert.ok(b.state.read.issues.some((i) => i.code === 'headerOrder'));
+  assert.deepEqual(b.state.clean, a.state.clean);
+  // 報表的計時欄位（elapsedMs，花了幾毫秒）每次執行都不同，不是計算結果，比對前拿掉
+  const noTiming = ({ elapsedMs, ...rest }) => rest;
+  assert.deepEqual(noTiming(b.state.report), noTiming(a.state.report));
+
+  // 代號每次上傳隨機產生：把交接包裡的代號換回客戶鍵再比
+  const unCode = (sess, text) => text.replace(/C-[A-Z0-9]{4}/g, (c) => {
+    for (const [key, code] of sess.state.codes) if (code === c) return `<${key}>`;
+    return c;
+  });
+  const ha = a.generateHandoff(NOW);
+  const hb = b.generateHandoff(NOW);
+  assert.equal(unCode(b, hb.text), unCode(a, ha.text));
+  assert.equal(b.state.check.level, a.state.check.level);
+});

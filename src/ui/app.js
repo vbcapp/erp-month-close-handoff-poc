@@ -590,6 +590,14 @@ function updateReplyCount() {
 // ============================================================
 // 渲染：技術檢查資訊（給測試人員）
 // ============================================================
+/** 計算規格 v2.2 欄名判斷 H1～H4（技術檢查面板用） */
+const HEADER_CASE = {
+  H1: 'H1：20 個欄名對得上，順序相同',
+  H2: 'H2：20 個欄名對得上，順序不同 → 照欄名對應讀取',
+  H3: 'H3：欄數不是 20 → 整份不讀',
+  H4: 'H4：有欄名缺少、多出、改名或重複 → 照欄位順序讀取',
+};
+
 function renderTech() {
   const slot = $('[data-slot="tech"]');
   if (!slot) return;
@@ -603,6 +611,8 @@ function renderTech() {
     ['空白列（不算進報表）', m ? fmtInt(m.blankRows) : '—'],
     ['欄數不符列', m ? fmtInt(m.columnMismatchRows) : '—', m?.columnMismatchRows ? 'warn' : null],
     ['編碼與 BOM', m ? `${String(m.encoding).toLowerCase() === 'big5' ? 'Big5' : 'UTF-8'} · ${m.hadBom ? '有 BOM' : '無 BOM'}` : '—'],
+    ['欄名判斷', m?.headerCase ? HEADER_CASE[m.headerCase] : '—', m?.headerCase === 'H4' || m?.headerCase === 'H3' ? 'warn' : null],
+    ['欄名對應', m?.headerMap ? m.headerMap.map((h) => `${h.label}→第 ${h.filePos} 欄${h.ok ? '' : `（檔案裡是「${h.got || '空白'}」）`}`).join('、') : '—', null, 'wide'],
     ['民國年轉換', m ? `${fmtInt(m.rocDates)} 格` : '—'],
     ['全形轉半形', m ? `${fmtInt(m.fullWidthValues)} 格` : '—'],
     ['處理時間', s && !s.failed ? `讀檔 ${s.timing.readMs} · 清洗 ${s.timing.cleanMs} · 計算 ${s.timing.reportMs} 毫秒` : '—'],
@@ -622,7 +632,7 @@ function renderTech() {
   if (s?.read?.issues) for (const i of s.read.issues) if (i.techDetail) tech.push(`第 ${i.excelRow ?? '—'} 列：${i.techDetail}`);
   if (s?.read?.rows) for (const r of s.read.rows) if (r.rowIssue?.techDetail) tech.push(`第 ${r.excelRow} 列：${r.rowIssue.techDetail}`);
   fill(slot,
-    el('dl', { class: 'tech-grid' }, items.map(([k, v, tone]) => el('div', {}, el('dt', {}, k), el('dd', { 'data-tone': tone || null }, v)))),
+    el('dl', { class: 'tech-grid' }, items.map(([k, v, tone, wide]) => el('div', { class: wide ? 'is-wide' : null }, el('dt', {}, k), el('dd', { 'data-tone': tone || null }, v)))),
     tech.length ? el('pre', { class: 'tech-detail' }, tech.join('\n')) : null,
     el('p', { class: 'tech-note' }, '原始資料、整理後的資料與代號對照表只放在這個分頁的記憶體；不寫入 localStorage、sessionStorage、IndexedDB 或 Cookie。'));
 }

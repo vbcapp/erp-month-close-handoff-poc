@@ -334,6 +334,9 @@ tr.is-flash { animation: flash 1.6s var(--ease); }
 .tech-body { padding: 8px 0 12px; animation: rise .3s var(--ease) both; }
 .tech-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 1px; margin: 0; background: var(--tech-line); border: 1px solid var(--tech-line); border-radius: var(--radius); overflow: hidden; }
 .tech-grid div { background: var(--tech-bg); padding: 10px 14px; min-width: 0; }
+.tech-grid { grid-auto-flow: row dense; }
+.tech-grid .is-wide { grid-column: 1 / -1; }
+.tech-grid .is-wide dd { font-size: 13px; line-height: 1.7; }
 .tech-grid dt { font-size: 11.5px; color: var(--tech-ink-2); }
 .tech-grid dd { margin: 2px 0 0; font-family: var(--font-num); font-size: 14px; color: var(--tech-ink); overflow-wrap: anywhere; }
 .tech-grid dd[data-tone='ok'] { color: var(--ok); }

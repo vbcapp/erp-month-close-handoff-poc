@@ -245,8 +245,13 @@ const PARSERS = { date: parseDate, number: parseNumber, taxid: parseTaxId, id: p
 
 // ---------- 4. 主流程 ----------
 
+/**
+ * 欄名比對前的正規化（計算規格 v2.2「欄名比對」）：只做三件事——
+ * 去掉 BOM、去掉前後空白（含全形空白）、全形轉半形。
+ * 其他差異（中間有空白、同義詞、簡體字、英文欄名）一律視為不同欄名。
+ */
 function normalizeHeader(s) {
-  return toHalfWidth(stripBom(s ?? '')).replace(/[\s　]+/g, '').toLowerCase();
+  return trimAll(toHalfWidth(stripBom(s ?? '')));
 }
 
 /**
@@ -264,6 +269,7 @@ export function readErpCsv(input, options = {}) {
   const meta = {
     encoding: 'UTF-8', hadBom: false, totalRecords: 0, dataRows: 0, blankRows: 0,
     columnMismatchRows: 0, rocDates: 0, fullWidthValues: 0, unexpected: 0, elapsedMs: 0,
+    columnOrder: null, headerCase: null, headerMap: null,
   };
   const issues = [];
   const rows = [];
@@ -304,7 +310,7 @@ function readInner(input, options, meta, issues, rows, done) {
     issues.push(makeIssue({ severity: 'warn', code: 'unclosedQuote', excelRow: unclosedQuoteRow, extra: '有引號開頭但沒有結束' }));
   }
 
-  // --- 欄名檢查（計算規格二：欄數不是 20 → 停止；欄名不同 → 提示並照順序讀） ---
+  // --- 欄名檢查（計算規格二：欄數不是 20 → 停止；欄名只是順序不同 → 照欄名讀；欄名不同 → 提示並照順序讀） ---
   const header = records[0].fields;
   // Excel 有時會在每一列尾端多加幾個空欄。記下欄名列的原始寬度：
   // 只有「和欄名列一樣寬、而且多出來的都是空白」的資料列才當成正常，
@@ -324,23 +330,45 @@ function readInner(input, options, meta, issues, rows, done) {
     return done(false);
   }
   if (header.length !== EXPECTED_COLS) {
+    meta.headerCase = 'H3';
     issues.push(makeIssue({
       severity: 'fatal', code: 'headerCount', excelRow: 1, column: '欄名列',
-      found: `這個檔案有 ${header.length} 欄，不符合規則：${ISSUE_TEXT.headerCount.rule}。`,
+      found: ISSUE_TEXT.headerCount.found.replace('{n}', header.length).replace('{want}', EXPECTED_COLS),
     }));
     return done(false);
   }
+  // 欄名全部對得上、只是順序不同 → 照欄名對應讀取（本人 2026-12-03 決定，計算規格 v2.2）。
+  // columnOrder[c] = 第 c 個標準欄位在這份檔案裡的位置；順序相同時為 null。
+  // 欄名有缺、多出、重複或改名 → 不猜對應，維持下面「照欄位順序讀並逐欄提示」的處理。
+  const columnOrder = matchByName(header);
+  if (columnOrder) {
+    meta.headerCase = 'H2';
+    meta.columnOrder = columnOrder.map((i) => i + 1);
+    meta.headerMap = COLUMNS.map((col, c) => ({ label: col.label, filePos: columnOrder[c] + 1, ok: true }));
+    if (big5Notice) issues.push(big5Notice);
+    issues.push(makeIssue({ severity: 'warn', code: 'headerOrder', excelRow: 1, column: '欄名列' }));
+    return readRows(records, headerWidth, parsers, meta, rows, done, columnOrder);
+  }
+
+  // H1（順序也相同）或 H4（有欄名缺少、多出、改名或重複）：照欄位順序讀
   const headerIssues = [];
+  meta.headerMap = [];
   for (let c = 0; c < EXPECTED_COLS; c += 1) {
     const want = COLUMNS[c].label;
     const got = trimAll(stripBom(header[c] ?? ''));
-    if (normalizeHeader(got) !== normalizeHeader(want)) {
-      headerIssues.push(makeIssue({
-        severity: 'warn', code: 'headerName', excelRow: 1, column: `第 ${c + 1} 欄`,
-        rawValue: got || '（空白）', extra: `應該是「${want}」`,
-      }));
+    const ok = normalizeHeader(got) === normalizeHeader(want);
+    meta.headerMap.push({ label: want, filePos: c + 1, ok, got });
+    if (!ok) {
+      const t = ISSUE_TEXT.headerName;
+      const iss = makeIssue({
+        severity: 'warn', code: 'headerName', excelRow: 1, column: `第 ${c + 1} 欄`, rawValue: got || '（空白）',
+        found: t.found.replace('{c}', c + 1).replace('{want}', want).replace('{got}', got || '（空白）'),
+      });
+      iss.suggestion = t.suggestion.replace('{want}', want);
+      headerIssues.push(iss);
     }
   }
+  meta.headerCase = headerIssues.length ? 'H4' : 'H1';
   if (big5Notice) {
     // 計算規格第二節 v2.1 防呆：Big5 讀進來的檔案，20 個欄名必須全部對得上，對不上就整份不讀
     if (headerIssues.length) {
@@ -353,14 +381,34 @@ function readInner(input, options, meta, issues, rows, done) {
     issues.push(big5Notice);
   }
   issues.push(...headerIssues);
+  return readRows(records, headerWidth, parsers, meta, rows, done, null);
+}
 
+/**
+ * 欄名比對：20 個欄名（去空白、全形轉半形後）剛好是標準欄名各出現一次、只是順序不同，
+ * 回傳對應位置；順序本來就對、或有任何一欄對不上／重複，回傳 null。
+ */
+function matchByName(header) {
+  const got = header.slice(0, EXPECTED_COLS).map((h) => normalizeHeader(h));
+  const want = COLUMNS.map((col) => normalizeHeader(col.label));
+  if (got.every((g, c) => g === want[c])) return null;
+  const pos = new Map();
+  for (let c = 0; c < got.length; c += 1) {
+    if (pos.has(got[c])) return null; // 欄名重複
+    pos.set(got[c], c);
+  }
+  const order = want.map((w) => pos.get(w));
+  return order.every((i) => i !== undefined) ? order : null;
+}
+
+function readRows(records, headerWidth, parsers, meta, rows, done, columnOrder) {
   // --- 逐列讀取 ---
   for (let r = 1; r < records.length; r += 1) {
     const { excelRow, fields } = records[r];
     if (fields.every((f) => trimAll(f) === '')) { meta.blankRows += 1; continue; }
     meta.dataRows += 1;
     try {
-      const row = readRow(excelRow, fields, headerWidth, parsers, meta);
+      const row = readRow(excelRow, fields, headerWidth, parsers, meta, columnOrder);
       if (row.rowIssue && row.rowIssue.code.startsWith('column')) meta.columnMismatchRows += 1;
       rows.push(row);
     } catch (err) {
@@ -386,12 +434,14 @@ function emptyValues() {
   return Object.fromEntries(COLUMNS.map((col) => [col.key, null]));
 }
 
-function readRow(excelRow, fieldsIn, headerWidth, parsers, meta) {
+function readRow(excelRow, fieldsIn, headerWidth, parsers, meta, columnOrder) {
   let fields = fieldsIn;
   if (headerWidth > EXPECTED_COLS && fields.length === headerWidth
       && fields.slice(EXPECTED_COLS).every((f) => trimAll(f) === '')) {
     fields = fields.slice(0, EXPECTED_COLS);
   }
+  // 欄位順序不同時，先把這一列排回標準順序，後面的讀取和計算就和正常檔案完全一樣
+  if (columnOrder && fields.length === EXPECTED_COLS) fields = columnOrder.map((i) => fields[i]);
 
   if (fields.length !== EXPECTED_COLS) {
     const tooMany = fields.length > EXPECTED_COLS;

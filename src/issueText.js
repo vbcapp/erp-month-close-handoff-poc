@@ -88,15 +88,28 @@ export const ISSUE_TEXT = {
   noData: { rule: '欄名下方須至少有一列訂單資料', cause: '可能是 ERP 匯出時沒有選到資料區間。', suggestion: CHECK_EXPORT_RANGE },
   delimiter: { rule: '欄位須以逗號分隔', cause: '可能是匯出時選了 Tab 分隔的文字檔。', suggestion: REEXPORT_UTF8 },
   headerCount: {
+    // 計算規格 v2.2 H3：欄數不是 20 → 整份不讀。{n} 換成實際欄數、{want} 換成 20
+    found: '這個檔案有 {n} 欄，ERP 訂單明細應該有 {want} 欄。',
     rule: 'ERP 訂單明細須有 20 欄',
     cause: '可能是匯出了別張報表，或在 Excel 裡新增、刪除了欄位。',
-    suggestion: '請確認匯出的是「訂單明細」報表。',
+    suggestion: '請確認匯出的是「訂單明細」報表，再上傳一次。',
+    result: '這份檔案沒有算進報表。',
+  },
+  headerOrder: {
+    // 計算規格 v2.2 H2（本人 2026-12-03 決定）：20 個欄名都對得上、只是順序不同 → 照欄名對應讀取，只提示一次
+    found: '這份檔案的欄位順序和平常不同。',
+    rule: '欄名須和 ERP 訂單明細的欄名相同（順序可以不同）',
+    cause: '可能是在 Excel 裡搬動過欄位，或 ERP 匯出設定的欄位順序不同。',
+    suggestion: '不用做任何事。',
+    result: '已照欄名對應讀取，數字不受影響。',
   },
   headerName: {
-    rule: '欄名須和 ERP 訂單明細的欄名相同（已照欄位順序讀取）',
-    cause: '可能是 ERP 版本不同，欄名寫法不一樣，或欄位順序被調整過。',
-    suggestion: '請確認這一欄的資料內容沒有錯位。',
-    result: '這一欄已照欄位順序讀取並算進報表，但建議確認資料沒有錯位。',
+    // 計算規格 v2.2 H4：欄名缺少、多出、改名或重複 → 照欄位順序讀、不猜對應。{c}{want}{got} 由讀檔層換掉
+    found: '第 {c} 欄應該是「{want}」，檔案裡是「{got}」。',
+    rule: '欄名須和 ERP 訂單明細的欄名相同',
+    cause: '可能是 ERP 版本不同，欄名寫法不一樣，或在 Excel 裡改過欄名。',
+    suggestion: '請打開檔案確認這一欄的內容就是{want}；如果不是，請在 ERP 重新匯出「訂單明細」再上傳。',
+    result: '已照欄位順序讀取。',
   },
   unclosedQuote: {
     rule: '引號（"）須成對出現',

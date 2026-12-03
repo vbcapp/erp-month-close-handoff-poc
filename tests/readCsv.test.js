@@ -236,3 +236,129 @@ test('splitRecords：CRLF、檔尾無換行', () => {
   const { records } = splitRecords('a,b\r\nc,d');
   assert.deepEqual(records.map((r) => r.fields), [['a', 'b'], ['c', 'd']]);
 });
+
+// ---------- 欄名全部對得上、只是順序不同 → 照欄名讀（本人 2026-12-03 決定，計算規格 v2.2） ----------
+
+/** 把一份 CSV 的每一列照同一個順序重排欄位（測試用，資料只在記憶體） */
+const shuffleCols = (lines, order) => lines.map((l) => { const f = l.split(','); return order.map((i) => f[i]).join(','); }).join('\n');
+const REVERSED = COLUMNS.map((_, i) => COLUMNS.length - 1 - i);
+
+test('欄位順序被調換、欄名都對得上 → 照欄名讀，每一欄的值和原順序完全相同，提示一次', () => {
+  const lines = [HEADER, row(), row({ orderNo: 'SO0002', qty: '(5)', unitPrice: '３.５', note: '補單' })];
+  const a = readErpCsv(lines.join('\n'));
+  const b = readErpCsv(shuffleCols(lines, REVERSED));
+  assert.equal(b.ok, true);
+  assert.deepEqual(b.rows, a.rows);
+  const notes = b.issues.filter((i) => i.code === 'headerOrder');
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].severity, 'warn');
+  assert.equal(notes[0].found, '這份檔案的欄位順序和平常不同。');
+  assert.equal(notes[0].result, '已照欄名對應讀取，數字不受影響。');
+  assert.equal(notes[0].suggestion, '不用做任何事。');
+  assert.equal(b.meta.headerCase, 'H2');
+  assert.equal(a.meta.headerCase, 'H1');
+  assert.ok(!b.issues.some((i) => i.code === 'headerName'));
+  assert.equal(a.meta.columnOrder, null);
+  assert.equal(b.meta.columnOrder.length, 20);
+});
+
+test('欄位順序調換＋欄名前後有空白或全形 → 仍照欄名讀', () => {
+  const swapped = [...COLUMNS.keys()];
+  [swapped[0], swapped[5]] = [swapped[5], swapped[0]];
+  const lines = [HEADER, row()];
+  const text = shuffleCols(lines, swapped).replace(/^[^,]+/, (h) => ` ${h}　`);
+  const r = readErpCsv(text);
+  assert.equal(r.ok, true);
+  assert.equal(r.rows[0].values.orderDate, readErpCsv(lines.join('\n')).rows[0].values.orderDate);
+  assert.ok(r.issues.some((i) => i.code === 'headerOrder'));
+});
+
+test('順序調換但有一欄改名 → 不猜對應，維持照欄位順序讀並逐欄提示', () => {
+  const lines = [HEADER.replace('單位成本', '成本'), row()];
+  const r = readErpCsv(shuffleCols(lines, REVERSED));
+  assert.equal(r.ok, true);
+  assert.ok(!r.issues.some((i) => i.code === 'headerOrder'));
+  assert.ok(r.issues.filter((i) => i.code === 'headerName').length >= 1);
+  assert.equal(r.meta.columnOrder, null);
+});
+
+test('欄名重複（一欄出現兩次、另一欄不見）→ 不猜對應，維持原處理', () => {
+  const labels = COLUMNS.map((c) => c.label);
+  labels[19] = labels[0];
+  const r = readErpCsv([labels.join(','), row()].join('\n'));
+  assert.ok(!r.issues.some((i) => i.code === 'headerOrder'));
+  assert.ok(r.issues.some((i) => i.code === 'headerName'));
+});
+
+test('缺欄（只有 19 欄）→ 仍整份不讀', () => {
+  const lines = [HEADER, row()].map((l) => l.split(',').slice(0, 19).reverse().join(','));
+  const r = readErpCsv(lines.join('\n'));
+  assert.equal(r.ok, false);
+  assert.ok(r.issues.some((i) => i.code === 'headerCount'));
+});
+
+test('順序調換時，欄數不對的資料列仍照原規則不算進報表', () => {
+  const lines = [HEADER, row()];
+  const text = shuffleCols(lines, REVERSED) + '\n1,2,3';
+  const r = readErpCsv(text);
+  assert.equal(r.ok, true);
+  assert.equal(r.rows[1].rowIssue.code, 'columnTooFew');
+});
+
+test('Big5 檔欄位順序調換、20 個欄名都對得上 → 照欄名讀（通過 v2.1 防呆）', () => {
+  const r = readErpCsv(toBig5(shuffleCols([HEADER, row()], REVERSED) + '\r\n'));
+  assert.equal(r.ok, true);
+  assert.equal(r.rows[0].values.custName, '測試甲螺絲（虛構）');
+  assert.ok(r.issues.some((i) => i.code === 'encodingBig5'));
+  assert.ok(r.issues.some((i) => i.code === 'headerOrder'));
+});
+
+// ---------- 計算規格 v2.2 2-1 的邊界例子 ----------
+
+test('v2.2 邊界：「單價」和「單位成本」兩欄互換、其他 18 欄不動 → H2，數字和原順序完全相同', () => {
+  const order = [...COLUMNS.keys()];
+  const p = COLUMNS.findIndex((c) => c.label === '單價');
+  const q = COLUMNS.findIndex((c) => c.label === '單位成本');
+  [order[p], order[q]] = [order[q], order[p]];
+  const lines = [HEADER, row(), row({ unitPrice: '3', unitCost: '2.2' })];
+  const a = readErpCsv(lines.join('\n'));
+  const b = readErpCsv(shuffleCols(lines, order));
+  assert.equal(b.meta.headerCase, 'H2');
+  assert.deepEqual(b.rows, a.rows);
+  assert.equal(b.rows[1].values.unitPrice, 3);
+  assert.equal(b.rows[1].values.unitCost, 2.2);
+});
+
+test('v2.2 邊界：欄名前後有半形或全形空白 → 正規化後對得上（H1）', () => {
+  const r = readErpCsv(HEADER.replace('單價', ' 單價').replace('單位成本', '單位成本　') + '\n' + row());
+  assert.equal(r.meta.headerCase, 'H1');
+  assert.equal(r.issues.length, 0);
+});
+
+test('v2.2 邊界：欄名中間有空白「單 價」→ 視為不同欄名（H4），照欄位順序讀並用規格提示句', () => {
+  const r = readErpCsv(HEADER.replace('單價', '單 價') + '\n' + row());
+  assert.equal(r.ok, true);
+  assert.equal(r.meta.headerCase, 'H4');
+  const w = r.issues.find((i) => i.code === 'headerName');
+  const c = COLUMNS.findIndex((x) => x.label === '單價') + 1;
+  assert.equal(w.found, `第 ${c} 欄應該是「單價」，檔案裡是「單 價」。`);
+  assert.equal(w.result, '已照欄位順序讀取。');
+  assert.equal(w.suggestion, '請打開檔案確認這一欄的內容就是單價；如果不是，請在 ERP 重新匯出「訂單明細」再上傳。');
+  assert.equal(r.rows[0].values.unitPrice, 2.5);
+});
+
+test('v2.2 邊界：「單價」出現兩次、「單位成本」沒有 → H4，不猜對應', () => {
+  const r = readErpCsv(HEADER.replace('單位成本', '單價') + '\n' + row());
+  assert.equal(r.meta.headerCase, 'H4');
+  assert.ok(!r.issues.some((i) => i.code === 'headerOrder'));
+  assert.equal(r.rows[0].values.unitCost, 1.8); // 照位置讀
+});
+
+test('v2.2 H3：欄數不是 20 → 整份不讀，用規格提示句', () => {
+  const r = readErpCsv(COLUMNS.slice(0, 18).map((c) => c.label).join(',') + '\n1,2');
+  const f = r.issues.find((i) => i.code === 'headerCount');
+  assert.equal(r.meta.headerCase, 'H3');
+  assert.equal(f.found, '這個檔案有 18 欄，ERP 訂單明細應該有 20 欄。');
+  assert.equal(f.result, '這份檔案沒有算進報表。');
+  assert.equal(f.suggestion, '請確認匯出的是「訂單明細」報表，再上傳一次。');
+});
