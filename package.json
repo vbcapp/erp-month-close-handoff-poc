@@ -1,0 +1,19 @@
+{
+  "name": "erp-month-close-handoff-poc",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "純前端：ERP 訂單明細清洗、月結報表、假名化 AI 交接包（資料只在瀏覽器分頁記憶體內處理）",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "test": "node --test tests/"
+  },
+  "devDependencies": {
+    "@fontsource-variable/newsreader": "^5.3.0",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
+    "vite": "^8.4.1"
+  }
+}

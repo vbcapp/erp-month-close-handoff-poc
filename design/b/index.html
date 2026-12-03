@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>方向 B｜精密儀表 · 月結交接包</title>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <svg class="bolt" viewBox="0 0 32 32" aria-hidden="true"><polygon points="16,3 27,9.5 27,22.5 16,29 5,22.5 5,9.5" /><circle cx="16" cy="16" r="5.2" /></svg>
+      <div><div class="brand-t">月結交接包</div><div class="brand-s">ERP 訂單明細 · 本機處理工具</div></div>
+    </div>
+    <div class="gauge" role="status" aria-live="polite">
+      <div class="gauge-item"><span class="led" aria-hidden="true"></span><span class="g-l">本機模式</span></div>
+      <div class="gauge-item"><span class="g-l">對外連線</span><b class="g-v" data-tech="outbound">0</b></div>
+      <div class="gauge-item"><span class="g-l">瀏覽器儲存</span><b class="g-v" data-tech="storage">0 筆</b></div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <nav class="rail" aria-label="步驟">
+      <ol>
+        <li class="is-active"><span class="r-n">01</span><span class="r-t">上傳匯出檔</span></li>
+        <li><span class="r-n">02</span><span class="r-t">確認問題列</span></li>
+        <li><span class="r-n">03</span><span class="r-t">月結報表</span></li>
+        <li><span class="r-n">04</span><span class="r-t">AI 交接包</span></li>
+        <li><span class="r-n">05</span><span class="r-t">貼回還原</span></li>
+      </ol>
+      <div class="rail-foot">
+        <p>原始資料與代號對照表只在這個分頁的記憶體裡，關掉分頁就消失。</p>
+      </div>
+    </nav>
+
+    <main class="main">
+      <section class="intro reveal">
+        <h1>上傳 ERP 訂單明細，<em>在這台電腦</em>算出月結報表，<br />再交給 AI 一份只有代號的交接包。</h1>
+        <p class="intro-sub">清洗、計算、代號替換都在瀏覽器內完成；網站不連任何伺服器，也不呼叫 AI。</p>
+      </section>
+
+      <section class="card upload reveal" aria-labelledby="up-h">
+        <div class="card-h"><h2 id="up-h"><span class="h-n">01</span>上傳匯出檔</h2><span class="hint">CSV · UTF-8 · 20 欄</span></div>
+        <div class="dropzone" data-dropzone tabindex="0" role="button" aria-label="選擇或拖曳 CSV 檔">
+          <input type="file" accept=".csv,text/csv" data-file hidden />
+          <svg class="dz-ico" viewBox="0 0 48 48" aria-hidden="true"><path d="M12 6h17l9 9v27H12z" /><path d="M29 6v9h9" /><path d="M24 34V21m-5 5 5-5 5 5" /></svg>
+          <div class="dz-text">
+            <p class="dz-main">拖曳 CSV 到這裡，或 <span class="link">選擇檔案</span></p>
+            <p class="dz-sub">民國年、全形數字、帶 BOM 都能讀；統編與單號保留開頭的 0</p>
+          </div>
+          <button class="btn btn-sec" type="button" data-demo>載入虛構示範檔</button>
+        </div>
+        <div class="result" data-slot="result" hidden></div>
+      </section>
+
+      <section class="reveal" aria-labelledby="rp-h">
+        <div class="sec-h"><h2 id="rp-h"><span class="h-n">03</span>月結報表 · <span data-slot="period"></span></h2><span class="chip chip--amber">版面示意 · 數字為虛構</span></div>
+        <div class="kpis" data-slot="kpis"></div>
+        <div class="grid">
+          <div class="card span-2">
+            <div class="card-h"><h3>毛利率異常客戶</h3><span class="hint">近三個月逐月毛利率</span></div>
+            <div data-slot="margins"></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>逾期帳款</h3><span class="hint">到基準日仍未收款</span></div>
+            <div data-slot="overdue"></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>低於成本的訂單</h3><span class="hint">單價 &lt; 單位成本</span></div>
+            <div data-slot="below"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="reveal" aria-labelledby="ho-h">
+        <div class="sec-h"><h2 id="ho-h"><span class="h-n">04</span>AI 交接包</h2><span class="hint">只有代號與彙總數字 · 畫面＝複製＝下載</span></div>
+        <div class="term">
+          <div class="term-bar">
+            <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="term-name">handoff.txt</span>
+            <span class="term-actions"><button type="button" class="btn btn-pri">一鍵複製</button><button type="button" class="btn btn-ghost">下載 .txt</button></span>
+          </div>
+          <div data-slot="handoff"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <aside class="drawer" aria-label="技術檢查">
+    <button class="drawer-toggle" type="button" data-tech-toggle aria-expanded="false" aria-controls="tech-panel">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h10" /></svg>技術檢查
+    </button>
+    <div class="tech-panel" id="tech-panel" data-tech-panel>
+      <div class="tech-inner">
+        <dl class="tech-grid">
+          <div><dt>處理列數</dt><dd data-tech="rows">—</dd></div>
+          <div><dt>待處理筆數</dt><dd data-tech="pending">—</dd></div>
+          <div><dt>對外連線次數</dt><dd data-tech="outbound">0</dd></div>
+          <div><dt>被擋下的連線</dt><dd data-tech="blocked">0</dd></div>
+          <div><dt>內容安全政策</dt><dd data-tech="csp">—</dd></div>
+          <div><dt>讀檔耗時</dt><dd data-tech="elapsed">—</dd></div>
+          <div><dt>BOM</dt><dd data-tech="bom">—</dd></div>
+          <div><dt>瀏覽器儲存</dt><dd data-tech="storage">0 筆</dd></div>
+        </dl>
+      </div>
+    </div>
+  </aside>
+</body>
+</html>
