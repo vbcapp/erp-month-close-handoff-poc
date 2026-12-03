@@ -135,9 +135,16 @@ section { margin-bottom: 72px; }
 .issue-where { display: grid; align-content: start; }
 .issue-row { font-family: var(--serif); font-weight: 600; font-size: 16px; }
 .issue-col { font-size: 12.5px; color: var(--ink-3); }
-.issue-msg { margin: 0; }
-.issue-fix { margin: 4px 0 0; font-size: 13.5px; color: var(--ink-2); }
-.issue-fix-label { display: inline-block; margin-right: 8px; padding: 0 6px; font-size: 12px; color: var(--green); border: 1px solid #b9cdb9; border-radius: 3px; }
+.issue-body { display: grid; gap: 5px; }
+.issue-line { display: grid; grid-template-columns: 64px 1fr; gap: 10px; margin: 0; align-items: baseline; }
+.issue-lbl { justify-self: start; font-size: 11.5px; letter-spacing: .04em; padding: 0 6px; border-radius: 3px; border: 1px solid var(--rule); color: var(--ink-3); white-space: nowrap; }
+.issue-found .issue-lbl { color: var(--ink); border-color: var(--ink-2); }
+.issue-found .issue-txt { color: var(--ink); }
+.issue-cause .issue-txt, .issue-fix .issue-txt { font-size: 13.5px; color: var(--ink-2); }
+.issue-cause.is-unknown .issue-txt { color: var(--ink-3); font-style: italic; }
+.issue-fix .issue-lbl { color: var(--green); border-color: #b9cdb9; }
+.rules-notice { margin: 0; padding: 8px 24px; font-size: 12px; color: var(--ink-3); border-bottom: 1px solid var(--rule-2); letter-spacing: .04em; }
+.tech-detail { margin: 10px 0 0; padding: 10px 14px; font: 12px/1.6 ui-monospace, Menlo, Consolas, monospace; color: var(--red-ink); background: var(--red-soft); border-radius: var(--r); white-space: pre-wrap; }
 .issue-none { margin: 0; padding: 18px 24px; color: var(--green); }
 
 /* ---------- 報表 ---------- */

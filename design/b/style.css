@@ -137,10 +137,15 @@ section { margin-bottom: 40px; }
 .issue-row { justify-self: start; font-family: var(--mono); font-size: 12.5px; font-weight: 500; padding: 1px 8px; border-radius: 5px; background: var(--red-soft); color: var(--red); }
 .issue--warn .issue-row { background: var(--amber-soft); color: var(--amber); }
 .issue-col { font-size: 12px; color: var(--ink-3); }
-.issue-msg { margin: 0; }
-.issue-fix { margin: 3px 0 0; font-size: 13px; color: var(--ink-2); }
-.issue-fix-label { margin-right: 8px; font-size: 11.5px; font-weight: 600; color: var(--steel); }
-.issue-fix-label::after { content: ' →'; }
+.issue-body { display: grid; gap: 4px; }
+.issue-line { display: grid; grid-template-columns: 62px 1fr; gap: 10px; margin: 0; align-items: baseline; }
+.issue-lbl { font-size: 11.5px; font-weight: 600; color: var(--ink-3); white-space: nowrap; }
+.issue-found .issue-lbl { color: var(--ink); }
+.issue-cause .issue-txt, .issue-fix .issue-txt { font-size: 13px; color: var(--ink-2); }
+.issue-cause.is-unknown .issue-txt { color: var(--ink-3); }
+.issue-fix .issue-lbl { color: var(--steel); }
+.rules-notice { margin: 0; padding: 6px 18px; font-size: 11.5px; color: var(--ink-3); background: #fbfcfd; border-bottom: 1px solid var(--line-2); }
+.tech-detail { margin: 1px 0 0; padding: 10px 14px; font: 12px/1.6 var(--mono); color: #ff9c85; background: var(--graphite); border-radius: 0 0 var(--r) var(--r); white-space: pre-wrap; }
 .issue-none { margin: 0; padding: 14px 18px; color: var(--green); }
 
 /* ---------- KPI ---------- */

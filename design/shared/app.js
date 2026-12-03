@@ -5,6 +5,7 @@
 // ============================================================
 import { readErpCsv } from '../../src/csv/readCsv.js';
 import { DEMO_CSV, MOCK, MONTHS } from './mock.js';
+import { RULES_NOTICE } from '../../src/issueText.js';
 
 // ---------- 小工具 ----------
 export function el(tag, attrs = {}, ...children) {
@@ -71,9 +72,10 @@ function renderResult() {
   const box = $('[data-slot="result"]');
   if (!box) return;
   const r = state.result;
-  const problems = r.issues.filter((i) => i.severity === 'error' || i.severity === 'fatal');
-  const warns = r.issues.filter((i) => i.severity === 'warn');
-  const okRows = r.rows.filter((x) => x.issues.every((i) => i.severity !== 'error')).length;
+  const byRow = (a, b) => (a.excelRow ?? 0) - (b.excelRow ?? 0);
+  const problems = r.issues.filter((i) => i.severity === 'error' || i.severity === 'fatal').sort(byRow);
+  const warns = r.issues.filter((i) => i.severity === 'warn').sort(byRow);
+  const okRows = r.rows.filter((x) => !x.unreadable && x.issues.every((i) => i.severity !== 'error')).length;
 
   const summary = el('div', { class: 'result-summary' },
     el('div', { class: 'result-file' },
@@ -88,18 +90,23 @@ function renderResult() {
     ) : null,
   );
 
+  // 每則提示固定三層：發現什麼（必有）／可能原因（沒寫好就顯示固定文字）／建議（有才顯示）
+  const line = (cls, label, text) => el('p', { class: `issue-line ${cls}` }, el('span', { class: 'issue-lbl', text: label }), el('span', { class: 'issue-txt', text }));
   const list = el('ol', { class: 'issue-list' },
-    [...problems, ...warns].map((i, idx) => el('li', { class: `issue issue--${i.severity}` },
+    [...problems, ...warns].map((i) => el('li', { class: `issue issue--${i.severity}` },
       el('div', { class: 'issue-where' },
         el('span', { class: 'issue-row', text: i.excelRow ? `第 ${i.excelRow} 列` : '整份檔案' }),
         i.column ? el('span', { class: 'issue-col', text: i.column }) : null),
       el('div', { class: 'issue-body' },
-        el('p', { class: 'issue-msg', text: i.message }),
-        i.suggestion ? el('p', { class: 'issue-fix' }, el('span', { class: 'issue-fix-label', text: '建議' }), i.suggestion) : null),
+        line('issue-found', '發現', i.found),
+        line(`issue-cause${i.causeKnown ? '' : ' is-unknown'}`, '可能原因', i.cause),
+        i.suggestion ? line('issue-fix', '建議', i.suggestion) : null),
     )));
   list.querySelectorAll('.issue').forEach((li, idx) => li.style.setProperty('--i', idx));
 
-  box.replaceChildren(summary, list.childElementCount ? list : el('p', { class: 'issue-none', text: '沒有發現格式問題。' }));
+  box.replaceChildren(summary,
+    el('p', { class: 'rules-notice', text: RULES_NOTICE }),
+    list.childElementCount ? list : el('p', { class: 'issue-none', text: '沒有發現格式問題。' }));
   box.hidden = false;
   box.classList.remove('is-in'); void box.offsetWidth; box.classList.add('is-in');
   updateTech();
@@ -185,12 +192,11 @@ function renderOverdue() {
 
 function renderBelowCost() {
   const box = $('[data-slot="below"]'); if (!box) return;
-  const head = el('tr', {}, ...['訂單單號', '客戶', '品名'].map((t) => el('th', { text: t })), ...['單價', '單位成本', '虧損'].map((t) => el('th', { class: 'r', text: t })));
+  const head = el('tr', {}, ...['訂單單號', '客戶／品名'].map((t) => el('th', { text: t })), ...['單價', '單位成本', '虧損'].map((t) => el('th', { class: 'r', text: t })));
   box.replaceChildren(el('table', { class: 'tbl' }, el('thead', {}, head), el('tbody', {},
     MOCK.belowCost.map((b) => el('tr', {},
       el('td', { class: 'mono', text: b.order }),
-      el('td', {}, el('span', { class: 'cust', text: b.name })),
-      el('td', { text: b.item }),
+      el('td', {}, el('span', { class: 'cust', text: b.name }), el('span', { class: 'code', text: b.item })),
       el('td', { class: 'r num', text: fmt(b.price, 2) }),
       el('td', { class: 'r num', text: fmt(b.cost, 2) }),
       el('td', { class: 'r num neg', text: `−${fmt(b.loss)}` }))))));
@@ -231,6 +237,12 @@ function updateTech() {
   set('elapsed', r ? `${fmt(r.meta.elapsedMs, 1)} ms` : '—');
   set('bom', r ? (r.meta.hadBom ? '有（已移除）' : '無') : '—');
   set('storage', `${storageCount()} 筆`, storageCount() ? 'bad' : 'ok');
+  const unexpected = r ? r.issues.filter((i) => i.techDetail) : [];
+  set('unexpected', r ? `${unexpected.length} 筆` : '—', unexpected.length ? 'bad' : 'ok');
+  document.querySelectorAll('[data-tech-detail]').forEach((n) => {
+    n.textContent = unexpected.map((i) => `${i.excelRow ? `第 ${i.excelRow} 列` : '整份檔案'}｜${i.techDetail}`).join('\n');
+    n.hidden = unexpected.length === 0;
+  });
 }
 function wireTechPanel() {
   const btn = $('[data-tech-toggle]'); const panel = $('[data-tech-panel]');

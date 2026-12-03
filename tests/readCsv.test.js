@@ -50,8 +50,10 @@ test('民國年與西元混用都轉成 YYYY-MM-DD', () => {
 
 test('不存在或看不懂的日期 → null 並說明，不亂猜', () => {
   assert.equal(parseDate('2026/02/30').value, null);
-  assert.match(parseDate('2026/02/30').problem, /不是存在的日期/);
+  assert.equal(parseDate('2026/02/30').fail, 'dateNotExist');
   assert.equal(parseDate('下週一').value, null);
+  assert.equal(parseDate('下週一').fail, 'dateUnreadable');
+  assert.equal(parseDate('1800/01/01').fail, 'dateYearRange');
   assert.equal(parseDate('').value, null);
   assert.equal(parseDate('').empty, true);
 });
@@ -64,7 +66,7 @@ test('全形數字、全形負號、千分位、括號負數', () => {
   assert.equal(parseNumber('(30)').value, -30);
   assert.equal(parseNumber('  ').value, null);
   assert.equal(parseNumber('約100').value, null);
-  assert.ok(parseNumber('約100').problem);
+  assert.equal(parseNumber('約100').fail, 'numberNotNumeric');
 });
 
 test('統編、單號、電話保留前導零；Excel ="..." 外殼拿掉；科學記號報錯', () => {
@@ -72,7 +74,7 @@ test('統編、單號、電話保留前導零；Excel ="..." 外殼拿掉；科�
   assert.equal(parseId('="00123"').value, '00123');
   assert.equal(parseId('０２１２３４').value, '021234');
   assert.equal(parseId('1.23E+07').value, null);
-  assert.ok(parseId('1.23E+07').problem);
+  assert.equal(parseId('1.23E+07').fail, 'idScientific');
   const r = readErpCsv(HEADER + '\n' + row({ taxId: '01234567', orderNo: '000987', phone: '0912000111' }));
   const v = r.rows[0].values;
   assert.equal(v.taxId, '01234567');
@@ -84,10 +86,10 @@ test('統編只有 7 碼 → 提醒可能被吃掉 0，但不補、不刪', () =
   const r = readErpCsv(HEADER + '\n' + row({ taxId: '1234567' }));
   assert.equal(r.rows.length, 1);
   assert.equal(r.rows[0].values.taxId, '1234567');
-  const w = r.issues.find((i) => i.code === 'taxIdFormat');
+  const w = r.issues.find((i) => i.code === 'taxIdShort');
   assert.ok(w);
   assert.equal(w.excelRow, 2);
-  assert.match(w.message, /開頭的 0/);
+  assert.match(w.cause, /^可能.*開頭的 0/);
 });
 
 test('空白欄位是 null，不補零', () => {
@@ -103,7 +105,7 @@ test('引號內的逗號、跳脫引號、換行都留在同一格；列號以 E
   const r = readErpCsv(HEADER + '\n' + row({ note }) + '\n' + row({ orderNo: 'SO0002', qty: 'abc' }));
   assert.equal(r.rows.length, 2);
   assert.equal(r.rows[0].values.note, '急單，請先出貨\n客戶說"明天"要');
-  const bad = r.issues.find((i) => i.code === 'bad_number');
+  const bad = r.issues.find((i) => i.code === 'numberNotNumeric');
   assert.equal(bad.excelRow, 3);
   assert.equal(bad.column, '數量');
 });
@@ -114,9 +116,9 @@ test('欄數不對的列 → 標記讀不了、說明原因，其餘列照讀', 
   assert.equal(r.ok, true);
   assert.equal(r.rows.length, 2);
   assert.equal(r.rows[0].unreadable, true);
-  const e = r.issues.find((i) => i.code === 'columnCount');
+  const e = r.issues.find((i) => i.code === 'columnTooMany');
   assert.equal(e.excelRow, 2);
-  assert.match(e.suggestion, /逗號/);
+  assert.match(e.cause, /^可能是備註或地址裡有逗號沒加引號/);
   assert.equal(r.rows[1].values.orderNo, 'SO0002');
 });
 
@@ -125,7 +127,7 @@ test('欄名不對 → 整份不讀，指出哪一欄', () => {
   const r = readErpCsv(badHeader + '\n' + row());
   assert.equal(r.ok, false);
   assert.equal(r.issues[0].code, 'header');
-  assert.match(r.issues[0].message, /第 16 欄應為「單位成本」/);
+  assert.match(r.issues[0].found, /第 16 欄原始值「成本」應為「單位成本」/);
 });
 
 test('Excel 多出來的空白尾欄、空白列不影響', () => {
