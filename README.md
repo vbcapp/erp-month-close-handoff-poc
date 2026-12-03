@@ -57,4 +57,4 @@ npm test
 
 ## 部署
 
-部署在 Cloudflare Pages，內容是 `npm run build` 產生的 `dist/`（含 `_headers`）。
+部署在 Cloudflare Pages，連動這個 GitHub repo：推到 `main` 後，Cloudflare 會自動執行 `npm run build`，把 `dist/`（含 `_headers` 安全標頭）部署到公開網址。
