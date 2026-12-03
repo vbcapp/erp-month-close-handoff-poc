@@ -10,7 +10,7 @@
 // 提示內容只給畫面顯示，不得進入交接包或下載檔（見 src/export/leakGuard.js）。
 // ============================================================
 
-import { COLUMNS, DATE_RULES, FALLBACK_ENCODING } from '../config.js';
+import { COLUMNS, DATE_RULES, FALLBACK_ENCODING, BIG5_MIN_HEADER_MATCH } from '../config.js';
 import { ISSUE_TEXT, DEFAULT_CAUSE, UNEXPECTED_ROW, UNEXPECTED_FILE, RESULT } from '../issueText.js';
 
 const EXPECTED_COLS = COLUMNS.length;
@@ -97,7 +97,7 @@ export function decodeBytes(bytes) {
   if (FALLBACK_ENCODING) {
     try {
       const text = new TextDecoder(FALLBACK_ENCODING, { fatal: true }).decode(u8);
-      // 提示要等欄名核對過才加（readInner）：20 個欄名全部對得上才算 Big5 讀成功
+      // 提示要等欄名核對過才加（readInner）：至少 10 個欄名對得上才算 Big5 讀成功（v2.3）
       return {
         ok: true, text: stripBom(text), hadBom: false, encoding: FALLBACK_ENCODING.toUpperCase(),
         notice: makeIssue({ severity: 'warn', code: 'encodingBig5' }),
@@ -246,12 +246,18 @@ const PARSERS = { date: parseDate, number: parseNumber, taxid: parseTaxId, id: p
 // ---------- 4. 主流程 ----------
 
 /**
- * 欄名比對前的正規化（計算規格 v2.2「欄名比對」）：只做三件事——
- * 去掉 BOM、去掉前後空白（含全形空白）、全形轉半形。
+ * 欄名比對前的正規化（計算規格 v2.3「欄名比對」）：只做四件事——
+ * 去掉 BOM、去掉前後空白（含全形空白）、全形轉半形、英文字母不分大小寫。
  * 其他差異（中間有空白、同義詞、簡體字、英文欄名）一律視為不同欄名。
  */
 function normalizeHeader(s) {
-  return trimAll(toHalfWidth(stripBom(s ?? '')));
+  return trimAll(toHalfWidth(stripBom(s ?? ''))).toLowerCase();
+}
+
+/** 第一列有幾個標準欄名對得上（不管位置，每個標準欄名最多算一次） */
+function countHeaderMatch(header) {
+  const got = new Set(header.map((h) => normalizeHeader(h)));
+  return COLUMNS.filter((col) => got.has(normalizeHeader(col.label))).length;
 }
 
 /**
@@ -269,7 +275,7 @@ export function readErpCsv(input, options = {}) {
   const meta = {
     encoding: 'UTF-8', hadBom: false, totalRecords: 0, dataRows: 0, blankRows: 0,
     columnMismatchRows: 0, rocDates: 0, fullWidthValues: 0, unexpected: 0, elapsedMs: 0,
-    columnOrder: null, headerCase: null, headerMap: null,
+    columnOrder: null, headerCase: null, headerMap: null, big5HeaderMatch: null,
   };
   const issues = [];
   const rows = [];
@@ -321,13 +327,15 @@ function readInner(input, options, meta, issues, rows, done) {
     issues.push(makeIssue({ severity: 'fatal', code: 'delimiter', excelRow: 1, extra: '整列只有一格且含 Tab 字元' }));
     return done(false);
   }
-  if (header.length !== EXPECTED_COLS && big5Notice) {
-    // Big5 讀進來連欄數都不對：多半不是 Big5，照 v2.1 防呆當成編碼無法辨識
-    issues.push(makeIssue({
-      severity: 'fatal', code: 'encodingBig5Header',
-      found: ISSUE_TEXT.encodingBig5Header.found.replace('{n}', EXPECTED_COLS),
-    }));
-    return done(false);
+  if (big5Notice) {
+    // 計算規格第二節 v2.3 防呆：Big5 嚴格解碼成功（decodeBytes）而且第一列至少 10 個欄名對得上，才當成 Big5 檔，
+    // 之後照 H1～H4 處理；欄名對得上的太少 → 多半是其他編碼被誤當 Big5，整份不讀
+    meta.big5HeaderMatch = countHeaderMatch(header);
+    if (meta.big5HeaderMatch < BIG5_MIN_HEADER_MATCH) {
+      issues.push(makeIssue({ severity: 'fatal', code: 'encoding' }));
+      return done(false);
+    }
+    issues.push(big5Notice);
   }
   if (header.length !== EXPECTED_COLS) {
     meta.headerCase = 'H3';
@@ -345,7 +353,6 @@ function readInner(input, options, meta, issues, rows, done) {
     meta.headerCase = 'H2';
     meta.columnOrder = columnOrder.map((i) => i + 1);
     meta.headerMap = COLUMNS.map((col, c) => ({ label: col.label, filePos: columnOrder[c] + 1, ok: true }));
-    if (big5Notice) issues.push(big5Notice);
     issues.push(makeIssue({ severity: 'warn', code: 'headerOrder', excelRow: 1, column: '欄名列' }));
     return readRows(records, headerWidth, parsers, meta, issues, rows, done, columnOrder);
   }
@@ -369,17 +376,6 @@ function readInner(input, options, meta, issues, rows, done) {
     }
   }
   meta.headerCase = headerIssues.length ? 'H4' : 'H1';
-  if (big5Notice) {
-    // 計算規格第二節 v2.1 防呆：Big5 讀進來的檔案，20 個欄名必須全部對得上，對不上就整份不讀
-    if (headerIssues.length) {
-      issues.push(makeIssue({
-        severity: 'fatal', code: 'encodingBig5Header',
-        found: ISSUE_TEXT.encodingBig5Header.found.replace('{n}', headerIssues.length),
-      }));
-      return done(false);
-    }
-    issues.push(big5Notice);
-  }
   issues.push(...headerIssues);
   return readRows(records, headerWidth, parsers, meta, issues, rows, done, null);
 }

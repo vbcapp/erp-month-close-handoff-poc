@@ -48,6 +48,8 @@ export const TAX_ID_LENGTH = 8;
 
 /** 讀檔：UTF-8 讀不了時改用這個編碼（台灣 ERP 常見 Big5）。設成 null 就不自動轉碼。 */
 export const FALLBACK_ENCODING = 'big5';
+/** Big5 嚴格解碼成功後，第一列至少要有幾個欄名對得上，才當成 Big5 檔（計算規格 v2.3 第二節，預設，可改） */
+export const BIG5_MIN_HEADER_MATCH = 10;
 
 /**
  * 日期判讀規則（計算規格 3-1）

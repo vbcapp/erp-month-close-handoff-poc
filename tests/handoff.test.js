@@ -269,7 +269,7 @@ test('欄位順序被調換的同一份資料：報表、交接包（代號換�
 
 const badDates = [HEADER, row({ orderDate: '日期不明' }), row({ orderDate: '日期不明', orderNo: 'SO0009' })].join('\n');
 
-test('單據日期全部讀不懂 → 不丟例外，沒有報表，說明「沒有任何一列可以算進報表」', () => {
+test('單據日期全部讀不懂 → 不丟例外，沒有報表，一則 5-1b 檔案層級提示（v2.3）', () => {
   const s = createSession();
   assert.doesNotThrow(() => s.load(badDates, 'bad.csv'));
   const st = s.state;
@@ -278,9 +278,15 @@ test('單據日期全部讀不懂 → 不丟例外，沒有報表，說明「沒
   assert.equal(st.report.empty, true);
   assert.equal(st.report.noCountable, true);
   assert.equal(st.clean.pending.length, 2);
-  const n = st.clean.fileNotices.find((i) => i.code === 'noCountable');
-  assert.equal(n.found, '這份檔案有 2 列資料，但沒有任何一列可以算進報表。');
-  assert.equal(n.result, '還沒有產生報表。');
+  assert.equal(st.clean.fileLevel, 'noDates');
+  assert.equal(st.clean.fileNotices.length, 1);
+  const n = st.clean.fileNotices[0];
+  assert.equal(n.code, 'noDates');
+  assert.equal(n.found, '這份檔案每一列的「單據日期」都讀不出來，例如第 2 列是「日期不明」。');
+  assert.equal(n.cause, '可能是日期用了程式不支援的寫法，或日期欄放了其他資料（欄位錯位）。');
+  assert.equal(n.result, '無法決定結帳基準日，這份檔案沒有算進報表。');
+  assert.equal(n.suggestion, '請確認日期是 2026/07/03 或 115/07/03 這類寫法，再上傳一次。');
+  assert.deepEqual(st.clean.dateFailRows, [{ excelRow: 2, raw: '日期不明' }, { excelRow: 3, raw: '日期不明' }]);
   assert.throws(() => s.generateHandoff(NOW)); // 沒有報表就不能產生交接包（按鈕也停用）
   // 之後手動選一個基準日也不會出錯，仍然是沒有可算的列
   assert.doesNotThrow(() => s.setClosingDate('2026-06-30'));
@@ -322,4 +328,33 @@ test('上傳時發生未預期錯誤 → 失敗狀態取代上一份，只留固
   assert.equal(i.code, 'unexpectedFile');
   assert.match(i.result, /沒有讀進來/);
   assert.match(i.techDetail, /測試用錯誤/);
+});
+
+test('v2.3 5-1b：日期讀得懂但每一列都沒有算進報表 → 「N 列都有問題」一則提示，逐列照常列出', () => {
+  const s = createSession();
+  s.load([HEADER, row({ amount: '', qty: '' }), row({ amount: 'abc', orderNo: 'SO0009' })].join('\n'), 'x.csv');
+  assert.equal(s.state.clean.fileLevel, 'noCountable');
+  const n = s.state.clean.fileNotices.find((i) => i.code === 'noCountable');
+  assert.equal(n.found, '這份檔案的 2 列都有問題，沒有任何一列算進報表。');
+  assert.equal(n.cause, '可能是欄位錯位，或匯出設定和平常不同。');
+  assert.equal(n.result, '報表沒有數字。');
+  assert.equal(n.suggestion, '請看下方清單，到 ERP 修正後重新匯出，再上傳一次。');
+  assert.equal(s.state.clean.pending.length, 2);
+  assert.equal(s.state.clean.dateFailRows.length, 0);
+  assert.equal(s.state.report.empty, true);
+  assert.throws(() => s.generateHandoff(NOW));
+});
+
+test('正常檔案沒有整份檔案層級的 5-1b 提示', () => {
+  const s = session();
+  assert.equal(s.state.clean.fileLevel, null);
+  assert.ok(!s.state.clean.fileNotices.some((i) => ['noDates', 'noCountable'].includes(i.code)));
+});
+
+test('v2.3 5-1b：單據日期有的空白、有的寫錯 → 仍算「日期全部讀不出來」，例子取第一個有寫東西的列', () => {
+  const s = createSession();
+  s.load([HEADER, row({ orderDate: '' }), row({ orderDate: '七月三日', orderNo: 'SO0008' })].join('\n'), 'x.csv');
+  assert.equal(s.state.clean.fileLevel, 'noDates');
+  assert.match(s.state.clean.fileNotices[0].found, /例如第 3 列是「七月三日」/);
+  assert.deepEqual(s.state.clean.dateFailRows, [{ excelRow: 2, raw: '' }, { excelRow: 3, raw: '七月三日' }]);
 });

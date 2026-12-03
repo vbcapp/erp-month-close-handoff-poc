@@ -216,12 +216,27 @@ export function cleanRows(read) {
     }
   }
 
-  // ---------- 7. 一列都沒辦法算（例如單據日期全部讀不懂）→ 整份檔案層級說清楚 ----------
+  // ---------- 7. 一列都沒辦法算 → 整份檔案層級一則提示（計算規格 v2.3 5-1b） ----------
+  // fileLevel：'noDates'＝所有列的單據日期都讀不出來（不逐列洗版，明細放技術檢查面板）
+  //            'noCountable'＝有資料但每一列都沒有算進報表（逐列原因照常列在清單）
+  let fileLevel = null;
+  // 讀得到欄位的列（欄數不符、未預期錯誤的列沒有日期可看）裡，單據日期讀不出來的（空白也算）
+  const dateFails = read.rows.filter((r) => !r.rowIssue && !r.values.orderDate);
   if (records.length === 0 && read.rows.length > 0) {
-    fileNotices.push(makeIssue({
-      severity: 'error', code: 'noCountable',
-      found: ISSUE_TEXT.noCountable.found.replace('{n}', read.rows.length),
-    }));
+    if (dated.length === 0 && dateFails.length) {
+      fileLevel = 'noDates';
+      const first = dateFails.find((r) => r.raw.orderDate) || dateFails[0]; // 例子取第一個有寫東西的列
+      fileNotices.push(makeIssue({
+        severity: 'error', code: 'noDates',
+        found: ISSUE_TEXT.noDates.found.replace('{row}', first.excelRow).replace('{raw}', first.raw.orderDate || '（空白）'),
+      }));
+    } else {
+      fileLevel = 'noCountable';
+      fileNotices.push(makeIssue({
+        severity: 'error', code: 'noCountable',
+        found: ISSUE_TEXT.noCountable.found.replace('{n}', read.rows.length),
+      }));
+    }
   }
 
   reminders.sort((a, b) => (a.excelRow ?? 0) - (b.excelRow ?? 0));
@@ -229,7 +244,8 @@ export function cleanRows(read) {
 
   return {
     records, pending, reminders, customers, fileNotices,
-    latestOrderDate, defaultClosingDate,
+    latestOrderDate, defaultClosingDate, fileLevel,
+    dateFailRows: fileLevel === 'noDates' ? dateFails.map((r) => ({ excelRow: r.excelRow, raw: r.raw.orderDate })) : [],
     stats: { checksumFail, customers: customers.size },
   };
 }

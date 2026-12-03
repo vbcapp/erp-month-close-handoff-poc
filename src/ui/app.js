@@ -293,6 +293,19 @@ function renderFile() {
 // 渲染：月結報表
 // ============================================================
 function renderReport() {
+  renderReportBody();
+  // 計算規格 v2.3：H4（欄名缺少、改名或重複，照位置讀）的提示也放在報表最上方，直到重新上傳
+  const s = session.state;
+  const h4 = s && !s.failed && s.read.meta?.headerCase === 'H4' ? s.read.issues.filter((i) => i.code === 'headerName') : [];
+  if (h4.length) {
+    $('[data-slot="report"]').prepend(el('div', { class: 'callout callout--warn h4-banner' },
+      el('strong', {}, `有 ${h4.length} 個欄名和 ERP 訂單明細不同，已照欄位順序讀取。`),
+      el('ul', { class: 'h4-list' }, h4.map((i) => el('li', {}, i.found))),
+      el('span', {}, '請打開檔案確認這幾欄的內容；如果欄位其實搬過位置，下面的數字會全部錯，請在 ERP 重新匯出「訂單明細」再上傳。')));
+  }
+}
+
+function renderReportBody() {
   const slot = $('[data-slot="report"]');
   const note = $('[data-slot="closing-note"]');
   const s = session.state;
@@ -300,6 +313,7 @@ function renderReport() {
   const reset = $('[data-closing-reset]');
   if (!s || s.failed) { slot.replaceChildren(); note.replaceChildren(); return; }
   input.value = s.closingDate || '';
+  input.disabled = !!s.clean.fileLevel; // 一列都沒辦法算時，改基準日也不會有數字
   reset.hidden = s.closingDate === s.clean.defaultClosingDate;
   const r = s.report;
 
@@ -307,12 +321,9 @@ function renderReport() {
     ? `預設是檔案裡最晚單據日期（${s.clean.latestOrderDate}）所在月份的最後一天。改了基準日，下面所有數字會立刻重算。`
     : '這份檔案沒有讀得懂的單據日期，所以沒有預設基準日。');
 
-  if (r.noCountable) {
-    // 一列都沒辦法算（例如單據日期全部讀不懂）：說清楚結果和要做什麼，不顯示任何數字
-    fill(slot, el('div', { class: 'callout callout--bad enter' },
-      el('strong', {}, `這份檔案的 ${fmtInt(s.read.meta.dataRows)} 列都沒有算進報表，所以沒有產生月結報表。`),
-      el('span', {}, '每一列的原因列在下方「資料檢查」。請到 ERP 修正後重新匯出，再上傳一次。'),
-      el('a', { class: 'callout-link', href: '#sec-issues' }, '看是哪幾列')));
+  if (s.clean.fileLevel) {
+    // 計算規格 v2.3 5-1b：不顯示空白報表；提示只有上方檔案摘要那一則，這裡只說明為什麼沒有報表
+    fill(slot, el('p', { class: 'report-none enter' }, '這份檔案沒有算進報表，所以沒有月結報表。原因和要做什麼，請看上方檔案摘要的提示。'));
     return;
   }
   if (r.empty) {
@@ -468,12 +479,15 @@ function renderIssues() {
 
   fill(slot,
     rulesNotice(),
-    el('details', { class: 'issue-group', open: pending.length > 0 && pending.length <= 30 },
+    el('details', { class: 'issue-group', open: pending.length > 0 && pending.length <= 30 && s.clean.fileLevel !== 'noDates' },
       el('summary', {},
         el('span', { class: 'ig-title' }, UI_WORDS.pendingTitle, el('small', {}, `（${UI_WORDS.pendingSub}）`)),
         el('span', { class: `count${pending.length ? ' count--bad' : ''}` }, `${pending.length} 列`),
         el('span', { class: 'chev', 'aria-hidden': 'true' })),
-      pending.length
+      s.clean.fileLevel === 'noDates'
+        // 計算規格 v2.3 5-1b：所有單據日期都讀不出來時不逐列洗版，逐列明細放在收合的技術檢查資訊
+        ? el('p', { class: 'ig-note' }, `這 ${pending.length} 列的單據日期都讀不出來，原因和要做什麼請看上方檔案摘要的提示。逐列明細放在頁面最下方的「技術檢查資訊」。`)
+        : pending.length
         ? [el('p', { class: 'ig-note' }, `其中 ${pendingAll} 列完全沒有算進報表、${pending.length - pendingAll} 列只沒有算進逾期判斷。請回 ERP 修正後重新匯出，再上傳一次。`),
           el('ul', { class: 'issue-list' }, pendingItems)]
         : empty('每一列都有算進報表。')),
@@ -656,6 +670,10 @@ function renderTech() {
   fill(slot,
     el('dl', { class: 'tech-grid' }, items.map(([k, v, tone, wide]) => el('div', { class: wide ? 'is-wide' : null }, el('dt', {}, k), el('dd', { 'data-tone': tone || null }, v)))),
     tech.length ? el('pre', { class: 'tech-detail' }, tech.join('\n')) : null,
+    s?.clean?.dateFailRows?.length
+      ? el('div', { class: 'tech-rows' }, el('p', {}, `單據日期讀不出來的列（${s.clean.dateFailRows.length} 列）`),
+        el('pre', {}, s.clean.dateFailRows.map((r) => `第 ${r.excelRow} 列：「${r.raw || '（空白）'}」`).join('\n')))
+      : null,
     el('p', { class: 'tech-note' }, '原始資料、整理後的資料與代號對照表只放在這個分頁的記憶體；不寫入 localStorage、sessionStorage、IndexedDB 或 Cookie。'));
 }
 

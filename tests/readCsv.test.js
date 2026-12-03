@@ -70,16 +70,53 @@ test('Big5 檔：20 個欄名全部對得上 → 照常讀並提示（計算規�
   assert.doesNotMatch(n.found, /不符合規則/); // 首頁寫「UTF-8 或 Big5」，提示不能說 Big5 不合規則
 });
 
-test('Big5 檔：欄名對不上 → 整份不讀，請改匯出 UTF-8（v2.1 防呆）', () => {
+test('v2.3：Big5 檔只改了一個欄名 → 仍當 Big5 讀，照 H4 處理（不再誤報成編碼問題）', () => {
   const bad = HEADER.replace('客戶名稱', '客戶名字');
   const r = readErpCsv(toBig5(bad + '\r\n' + row() + '\r\n'));
+  assert.equal(r.ok, true);
+  assert.ok(r.issues.some((i) => i.code === 'encodingBig5'));
+  assert.equal(r.meta.headerCase, 'H4');
+  assert.equal(r.meta.big5HeaderMatch, 19);
+  assert.ok(r.issues.some((i) => i.code === 'headerName' && /客戶名字/.test(i.found)));
+});
+
+test('v2.3：Big5 嚴格解碼成功但對得上的欄名不到 10 個 → 整份不讀，「文字編碼無法辨識」', () => {
+  const labels = COLUMNS.map((c) => c.label);
+  for (let c = 0; c < 11; c += 1) labels[c] = `亂碼欄${c}`; // 只剩 9 個對得上
+  const r = readErpCsv(toBig5(labels.join(',') + '\r\n' + row() + '\r\n'));
   assert.equal(r.ok, false);
-  const f = r.issues.find((i) => i.code === 'encodingBig5Header');
-  assert.ok(f);
+  assert.equal(r.meta.big5HeaderMatch, 9);
+  const f = r.issues.find((i) => i.code === 'encoding');
   assert.equal(f.severity, 'fatal');
-  assert.match(f.found, /編碼無法辨識/);
-  assert.match(f.suggestion, /UTF-8/);
+  assert.equal(f.found, '這個檔案的文字編碼無法辨識，欄名讀出來是亂碼。');
+  assert.equal(f.cause, '可能是匯出時選了其他文字編碼。');
+  assert.equal(f.result, '這份檔案沒有算進報表。');
+  assert.equal(f.suggestion, '請在 ERP 匯出時選擇 UTF-8，再上傳一次。');
   assert.equal(r.issues.some((i) => i.code === 'encodingBig5'), false);
+});
+
+test('v2.3：Big5 剛好 10 個欄名對得上 → 當 Big5 讀，欄數 20 → H4', () => {
+  const labels = COLUMNS.map((c) => c.label);
+  for (let c = 0; c < 10; c += 1) labels[c] = `亂碼欄${c}`;
+  const r = readErpCsv(toBig5(labels.join(',') + '\r\n' + row() + '\r\n'));
+  assert.equal(r.meta.big5HeaderMatch, 10);
+  assert.ok(r.issues.some((i) => i.code === 'encodingBig5'));
+  assert.equal(r.meta.headerCase, 'H4');
+});
+
+test('v2.3：Big5 欄名對得上但欄數不是 20 → H3（不是編碼問題）', () => {
+  const r = readErpCsv(toBig5(COLUMNS.slice(0, 18).map((c) => c.label).join(',') + '\r\n1,2\r\n'));
+  assert.equal(r.ok, false);
+  assert.ok(r.issues.some((i) => i.code === 'headerCount'));
+  assert.ok(!r.issues.some((i) => i.code === 'encoding'));
+});
+
+test('v2.3：英文欄名不分大小寫（EMAIL、email 都等於 Email）', () => {
+  for (const e of ['EMAIL', 'email', 'ＥＭＡＩＬ']) {
+    const r = readErpCsv(HEADER.replace('Email', e) + '\n' + row());
+    assert.equal(r.meta.headerCase, 'H1', e);
+    assert.equal(r.issues.length, 0, e);
+  }
 });
 
 test('UTF-8 檔欄名寫法不同 → 仍只是提示、照順序讀（防呆只針對 Big5）', () => {
@@ -91,9 +128,9 @@ test('UTF-8 檔欄名寫法不同 → 仍只是提示、照順序讀（防呆只
 test('UTF-8、Big5 都讀不了 → 整份不讀，給出另存 UTF-8 的建議', () => {
   const r = decodeBytes(new Uint8Array([0x2c, 0xfe, 0x20]));
   assert.equal(r.ok, false);
-  assert.match(r.error.found, /編碼無法辨識/);
-  assert.match(r.error.suggestion, /UTF-8/);
-  assert.equal(r.error.result, '這個檔案沒有讀進來，還沒有產生報表。');
+  assert.equal(r.error.found, '這個檔案的文字編碼無法辨識，欄名讀出來是亂碼。');
+  assert.equal(r.error.suggestion, '請在 ERP 匯出時選擇 UTF-8，再上傳一次。');
+  assert.equal(r.error.result, '這份檔案沒有算進報表。');
 });
 
 test('xlsx（壓縮檔開頭 PK）→ 不是 CSV', () => {
@@ -246,7 +283,11 @@ for (const [name, text] of [
     const f = r.issues.find((i) => i.code === 'noData');
     assert.equal(f.severity, 'fatal');
     assert.equal(f.causeKnown, true);
-    assert.match(f.found, /只有欄名/);
+    // v2.3 5-1b 表格的字句
+    assert.equal(f.found, '這個檔案只有欄名，沒有任何訂單資料。');
+    assert.equal(f.cause, '可能是匯出時選的日期範圍沒有資料，或匯出到一半中斷。');
+    assert.equal(f.result, '沒有資料可以算進報表。');
+    assert.equal(f.suggestion, '請確認 ERP 匯出的日期範圍，再上傳一次。');
   });
 }
 
@@ -376,7 +417,9 @@ test('v2.2 H3：欄數不是 20 → 整份不讀，用規格提示句', () => {
   const r = readErpCsv(COLUMNS.slice(0, 18).map((c) => c.label).join(',') + '\n1,2');
   const f = r.issues.find((i) => i.code === 'headerCount');
   assert.equal(r.meta.headerCase, 'H3');
+  // v2.3 5-1b 表格的字句
   assert.equal(f.found, '這個檔案有 18 欄，ERP 訂單明細應該有 20 欄。');
+  assert.equal(f.cause, '可能匯出的不是「訂單明細」報表。');
   assert.equal(f.result, '這份檔案沒有算進報表。');
-  assert.equal(f.suggestion, '請確認匯出的是「訂單明細」報表，再上傳一次。');
+  assert.equal(f.suggestion, '請確認匯出的是「訂單明細」，再上傳一次。');
 });
