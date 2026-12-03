@@ -16,6 +16,8 @@ import { ISSUE_TEXT, DEFAULT_CAUSE, UNEXPECTED_ROW, UNEXPECTED_FILE, RESULT } fr
 const EXPECTED_COLS = COLUMNS.length;
 /** 幾欄以上欄名不同就合併成一則提示（計算規格 v2.4） */
 const HEADER_MERGE_AT = 3;
+/** 合併提示最多列幾個欄號，其餘用「⋯⋯」（計算規格 2-1 v2.4） */
+const HEADER_MERGE_SHOW = 5;
 
 // ---------- 提示物件 ----------
 
@@ -382,10 +384,10 @@ function readInner(input, options, meta, issues, rows, done) {
   if (headerIssues.length >= HEADER_MERGE_AT) {
     // 計算規格 v2.4：3 欄以上不同 → 合併成一則，逐欄明細放在這則提示的收合區
     const cols = headerIssues.map((i) => Number(i.column.replace(/\D/g, '')));
-    const shown = cols.slice(0, 3).join('、');
+    const shown = cols.slice(0, HEADER_MERGE_SHOW).join('、');
     const iss = makeIssue({
       severity: 'warn', code: 'headerNames', excelRow: 1, column: '欄名列',
-      found: ISSUE_TEXT.headerNames.found.replace('{n}', headerIssues.length).replace('{cols}', shown).replace('{more}', cols.length > 3 ? '⋯⋯' : ''),
+      found: ISSUE_TEXT.headerNames.found.replace('{n}', headerIssues.length).replace('{cols}', shown).replace('{more}', cols.length > HEADER_MERGE_SHOW ? '⋯⋯' : ''),
     });
     iss.details = meta.headerMismatches;
     issues.push(iss);

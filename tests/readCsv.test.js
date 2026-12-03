@@ -343,7 +343,7 @@ test('順序調換但有一欄改名 → 不猜對應，照欄位順序讀；20 
   assert.equal(r.issues.filter((i) => i.code === 'headerName').length, 0);
   const m = r.issues.filter((i) => i.code === 'headerNames');
   assert.equal(m.length, 1);
-  assert.equal(m[0].found, '有 20 個欄名和 ERP 訂單明細不同（第 1、2、3 欄⋯⋯，點開看明細）。');
+  assert.equal(m[0].found, '有 20 個欄名和 ERP 訂單明細不同（第 1、2、3、4、5 欄⋯⋯，點開看明細）。');
   assert.equal(m[0].cause, '可能匯出的不是「訂單明細」報表，或報表格式被改過。');
   assert.equal(m[0].result, '已照欄位順序讀取，數字可能放錯欄位。');
   assert.equal(m[0].suggestion, '請打開檔案確認這幾欄的內容；如果不對，請在 ERP 重新匯出「訂單明細」，再上傳一次。');
@@ -457,4 +457,45 @@ test('v2.2 H3：欄數不是 20 → 整份不讀，用規格提示句', () => {
   assert.equal(f.cause, '可能匯出的不是「訂單明細」報表。');
   assert.equal(f.result, '這份檔案沒有算進報表。');
   assert.equal(f.suggestion, '請確認匯出的是「訂單明細」，再上傳一次。');
+});
+
+test('v2.4：合併提示最多列 5 個欄號 → 互換兩欄位置再改名，不同欄數 3／4／5／6', () => {
+  // 第四輪驗收：原本只列 3 個就加「⋯⋯」。規格 2-1：最多列 5 個欄號，其餘用「⋯⋯」
+  // 單價、單位成本互換位置（照位置比對 → 這 2 欄不同），再改 1～4 個其他欄名 → 共 3～6 欄不同
+  const p = COLUMNS.findIndex((c) => c.label === '單價');
+  const q = COLUMNS.findIndex((c) => c.label === '單位成本');
+  const order = [...COLUMNS.keys()];
+  [order[p], order[q]] = [order[q], order[p]];
+  const others = ['業務員', '品名', '單位', '備註'];
+  for (const extra of [1, 2, 3, 4]) {
+    const labels = order.map((i) => COLUMNS[i].label);
+    for (const l of others.slice(0, extra)) labels[labels.indexOf(l)] = `${l}X`;
+    const f = row().split(',');
+    const r = readErpCsv(labels.join(',') + '\n' + order.map((i) => f[i]).join(','));
+    const k = extra + 2;
+    const cols = [p, q, ...others.slice(0, extra).map((l) => COLUMNS.findIndex((c) => c.label === l))].map((i) => i + 1).sort((a, b) => a - b);
+    const m = r.issues.filter((i) => i.code === 'headerNames');
+    assert.equal(m.length, 1, `${k} 欄`);
+    assert.equal(m[0].found, k <= 5
+      ? `有 ${k} 個欄名和 ERP 訂單明細不同（第 ${cols.join('、')} 欄，點開看明細）。`
+      : `有 ${k} 個欄名和 ERP 訂單明細不同（第 ${cols.slice(0, 5).join('、')} 欄⋯⋯，點開看明細）。`, `${k} 欄`);
+    assert.equal(m[0].details.length, k);
+  }
+});
+
+test('v2.4：欄位順序不變、只改 3／4／5／6 個欄名 → 4、5 個全列不加⋯⋯，6 個列前 5 個加⋯⋯', () => {
+  const picks = ['業務員', '品名', '單位', '單價', '單位成本', '備註'];
+  for (const k of [3, 4, 5, 6]) {
+    let header = HEADER;
+    for (const l of picks.slice(0, k)) header = header.replace(new RegExp(`(^|,)${l}(,|$)`), `$1${l}X$2`);
+    const r = readErpCsv(header + '\n' + row());
+    const m = r.issues.filter((i) => i.code === 'headerNames');
+    assert.equal(m.length, 1, `${k} 欄`);
+    const cols = picks.slice(0, k).map((l) => COLUMNS.findIndex((c) => c.label === l) + 1).sort((a, b) => a - b);
+    const expected = k <= 5
+      ? `有 ${k} 個欄名和 ERP 訂單明細不同（第 ${cols.join('、')} 欄，點開看明細）。`
+      : `有 ${k} 個欄名和 ERP 訂單明細不同（第 ${cols.slice(0, 5).join('、')} 欄⋯⋯，點開看明細）。`;
+    assert.equal(m[0].found, expected, `${k} 欄`);
+    assert.equal(m[0].details.length, k);
+  }
 });
