@@ -2,7 +2,10 @@
 // 名稱之間不互疊、留在泡泡所在的同一區、錯開超過 3 行一定有引線、引線不穿過其他名稱、放不下就不標。名稱全部是自製的虛構名稱。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { placeLabels, attachLeader, overlaps, segmentHitsBox, leaderOf, NEAR_LINES, FAR_STEP, MIN_GAP, LABEL_H } from '../src/ui/labelPlace.js';
+import { placeLabels, attachLeader, overlaps, segmentHitsBox, leaderOf, gapToBubble, NEAR_LINES, FAR_STEP, MIN_GAP, LABEL_H, LEADER_MIN_PX } from '../src/ui/labelPlace.js';
+
+// 字靠泡泡那一邊時的字框（外框左右各往內 1）
+const textBox = (b) => ({ x0: b.x0 + 1, x1: b.x1 - 1, y0: b.y0, y1: b.y1 });
 
 const frame = { x0: 60, x1: 644, y0: 30, y1: 352 };
 const width = (s) => Array.from(s).length * 11.5;
@@ -13,13 +16,17 @@ const regionOf = (cx, cy) => ({ x0: cx >= MX ? MX : frame.x0, x1: cx >= MX ? fra
 const within = (b, r) => b.x0 >= r.x0 && b.x1 <= r.x1 && b.y0 >= r.y0 && b.y1 <= r.y1;
 
 /** 共用檢查：互不重疊、同一區、超過 3 行有引線、引線不穿過別的名稱 */
-function check(items, res) {
+function check(items, res, unit = 1) {
   const ls = res.placed;
   for (let i = 0; i < ls.length; i += 1) for (let j = i + 1; j < ls.length; j += 1) assert.equal(overlaps(ls[i].box, ls[j].box), false, `${ls[i].key} × ${ls[j].key} 重疊`);
   for (const l of ls) {
     const it = items.find((x) => x.key === l.key);
     assert.ok(within(l.box, it.region ?? frame), `${l.key} 跑出自己那一區`);
     if (l.lines > NEAR_LINES) assert.ok(l.leader, `${l.key} 錯開 ${l.lines} 行卻沒有引線`);
+    // 12/4 裁定：引線畫不畫只看距離（字框到泡泡邊緣 ≥ 6px 才畫）
+    const g = gapToBubble(textBox(l.box), it) / unit;
+    assert.equal(Boolean(l.leader), g >= LEADER_MIN_PX - 1e-9, `${l.key} 距離 ${g.toFixed(2)}px，引線${l.leader ? '有' : '沒有'}`);
+    if (l.leader) assert.ok(Math.hypot(l.leader.x2 - l.leader.x1, l.leader.y2 - l.leader.y1) / unit >= LEADER_MIN_PX - 1e-9, `${l.key} 引線太短`);
     if (l.leader) for (const o of ls) if (o !== l) assert.equal(segmentHitsBox({ x: l.leader.x1, y: l.leader.y1 }, { x: l.leader.x2, y: l.leader.y2 }, o.box), false, `${l.key} 的引線穿過 ${o.key}`);
   }
   assert.equal(ls.length + res.skipped.length, items.length);
@@ -44,8 +51,10 @@ function assertNoMissedSpot(items, res, { hard = [], soft = [], frame: fr = fram
         if (Math.hypot(nx - it.cx, ny - it.cy) - it.r < MIN_GAP) continue;
         if (res.placed.some((l) => overlaps(b, l.box)) || hard.some((h) => overlaps(b, h)) || soft.some((s) => overlaps(b, s))) continue;
         if (leaders.some(([p, q]) => segmentHitsBox(p, q, b))) continue;
-        const l = leaderOf(b, it); const p = { x: l.x1, y: l.y1 }; const q = { x: l.x2, y: l.y2 };
-        if (res.placed.some((o) => segmentHitsBox(p, q, o.box)) || hard.some((h) => segmentHitsBox(p, q, h))) continue;
+        if (gapToBubble(textBox(b), it) >= LEADER_MIN_PX) { // 要畫引線的位置，引線不能穿過名稱和一定要避開的字
+          const l = leaderOf(textBox(b), it); const p = { x: l.x1, y: l.y1 }; const q = { x: l.x2, y: l.y2 };
+          if (res.placed.some((o) => segmentHitsBox(p, q, o.box)) || hard.some((h) => segmentHitsBox(p, q, h))) continue;
+        }
         assert.fail(`${key} 沒標，但同一區 (${x0}, ${y0}) 有空位`);
       }
     }
@@ -60,7 +69,7 @@ test('兩個泡泡上下只差 3px（第十七輪的狀況）：照規格放在�
   const res = placeLabels(items, { frame, width, soft: items.map(bubble) });
   check(items, res);
   assert.equal(res.placed.length, 2);
-  assert.ok(res.placed.every((l) => l.lines <= NEAR_LINES && !l.leader));
+  assert.ok(res.placed.every((l) => l.lines <= NEAR_LINES));
   assert.ok(res.placed[0].box.x0 > 400); // 第一個照規格放右邊
 });
 
@@ -123,7 +132,7 @@ test('隨機 200 組：名稱不互疊、留在同一區、超過 3 行有引線
   }
 });
 
-test('同一區只有一顆泡泡、緊貼 5 點線（上方），左右近處都跨線或出框：要標出來（放在正上方之類的空位、畫引線）', () => {
+test('同一區只有一顆泡泡、緊貼 5 點線（上方），左右近處都跨線或出框：要標出來（放在正上方之類的空位）', () => {
   // 一區只有 140 寬（中位數線在 x＝200），泡泡在正中間、緊貼 5 點線上方；名稱約 128 寬，左右兩邊都放不下，往下會跨 5 點線
   const reg = { x0: 60, x1: 200, y0: 30, y1: 150 };
   const items = [{ key: 'a', text: '測試己五金… C-AB', cx: 130, cy: 146, r: 8, region: reg }];
@@ -132,7 +141,6 @@ test('同一區只有一顆泡泡、緊貼 5 點線（上方），左右近處�
   check(items, res);
   assert.equal(res.placed.length, 1, '同一區有空位，一定要標');
   const [l] = res.placed;
-  assert.ok(l.leader, '不在近處要有引線');
   assert.ok(l.box.y1 <= 148 && l.box.x0 >= 62 && l.box.x1 <= 198, '名稱留在同一區');
   assert.ok(l.box.y1 <= 146 - 8, '放在泡泡上面（下面是 5 點線）');
 });
@@ -189,7 +197,7 @@ function realTextBox(fit, w, box) {
 function checkAttach(label, box, it) {
   const lb = { box, leader: leaderOf(box, it) };
   const w = box.x1 - box.x0 - 2 - 15; // 實際字寬比外框少 15（驗收官量到差 11～16）
-  const fit = attachLeader(lb, it, w, []);
+  const fit = attachLeader(lb, it, w);
   const real = realTextBox(fit, w, box);
   assert.ok(real.x0 >= box.x0 - 1e-9 && real.x1 <= box.x1 + 1e-9, `${label}：實際的字要在擺放外框裡`);
   assert.ok(distToBox(fit.leader.x1, fit.leader.y1, real) <= 0.5, `${label}：引線起點離實際的字 ${distToBox(fit.leader.x1, fit.leader.y1, real).toFixed(1)}`);
@@ -232,15 +240,89 @@ test('放好之後接引線：placeLabels 放在泡泡左邊遠處的名稱，�
   const [lb] = res.placed;
   assert.ok(lb.leader && lb.box.x1 < 470, '放在左邊遠處、有引線');
   const w = lb.box.x1 - lb.box.x0 - 2 - 15;
-  const fit = attachLeader(lb, items[0], w, hard);
+  const fit = attachLeader(lb, items[0], w);
   assert.equal(fit.anchor, 'end');
   const real = realTextBox(fit, w, lb.box);
   assert.ok(distToBox(fit.leader.x1, fit.leader.y1, real) <= 2);
   assert.equal(segmentHitsBox({ x: fit.leader.x1, y: fit.leader.y1 }, { x: fit.leader.x2, y: fit.leader.y2 }, hard[0]), false);
 });
 
-test('沒有引線的名稱（近處）照舊從外框左緣寫起、不畫引線', () => {
+// ── 12/4 規格官裁定：引線畫不畫只看距離（< 6px 不畫、≥ 6px 一定畫） ─────────────────────
+test('字框到泡泡邊緣 5px：不畫引線（視同緊貼），字照舊從外框左緣寫起', () => {
   const box = boxAt(200, 100);
-  const fit = attachLeader({ box, leader: null }, { cx: 190, cy: 96, r: 6 }, 100, []);
+  const fit = attachLeader({ box }, { cx: 190, cy: 96, r: 6 }, 100); // 字從 201 開始，泡泡右緣 196 → 隔 5
   assert.deepEqual([fit.anchor, fit.x, fit.leader], ['start', 201, null]);
+  assert.ok(Math.abs(fit.gap - 5) < 1e-9);
+  // 泡泡在右邊、隔 5：字靠右對齊，也不畫
+  const fit3 = attachLeader({ box: boxAt(100, 100) }, { cx: 240, cy: 96, r: 6 }, 90); // 字右緣 229，泡泡左緣 234 → 隔 5
+  assert.equal(fit3.anchor, 'end');
+  assert.equal(fit3.leader, null);
+  assert.ok(Math.abs(fit3.gap - 5) < 1e-9);
+});
+
+test('字框到泡泡邊緣 6px 以上：一定畫引線，線長 ≥ 6px，兩端接在泡泡邊緣和字框', () => {
+  for (const unit of [1, 720 / 1070, 720 / 918]) { // 圖寬 720、1070（1440 寬）、918（1280 寬）
+    for (const gapPx of [6, 6.5, 10, 40]) {
+      for (const where of ['左', '右', '上', '下', '左上', '右下']) {
+        const it = { cx: 300, cy: 200, r: 12 * unit };
+        const g = gapPx * unit; const W = 120;
+        const baseline = where.includes('上') ? it.cy - it.r - g - 3.1 : where.includes('下') ? it.cy + it.r + g + 11.5 : it.cy + 4;
+        let x0;
+        if (where === '上' || where === '下') x0 = it.cx - W / 2 - 1;
+        else if (where.includes('左')) x0 = it.cx - it.r - g - W - 1;
+        else x0 = it.cx + it.r + g - 1;
+        if (where === '左上' || where === '右下') { // 斜角：再往外錯開，距離一定大於 gapPx
+          x0 += where === '左上' ? -g : g;
+        }
+        const box = boxAt(x0, baseline, W + 2);
+        const fit = attachLeader({ box }, it, W, LEADER_MIN_PX * unit);
+        const real = realTextBox(fit, W, box);
+        const gap = gapToBubble(real, it) / unit;
+        const tag = `${where}、隔 ${gapPx}px、unit ${unit.toFixed(3)}`;
+        assert.ok(gap >= gapPx - 1e-6, `${tag}：距離 ${gap}`);
+        assert.ok(fit.leader, `${tag}：要有引線`);
+        const len = Math.hypot(fit.leader.x2 - fit.leader.x1, fit.leader.y2 - fit.leader.y1) / unit;
+        assert.ok(len >= LEADER_MIN_PX - 1e-6, `${tag}：線長 ${len}`);
+        assert.ok(Math.abs(len - gap) < 1e-6, `${tag}：線長要等於字框到泡泡邊緣的距離`);
+        assert.ok(distToBox(fit.leader.x1, fit.leader.y1, real) < 1e-6, `${tag}：一端在字框上`);
+        assert.ok(Math.abs(Math.hypot(fit.leader.x2 - it.cx, fit.leader.y2 - it.cy) - it.r) < 1e-6, `${tag}：一端在泡泡邊緣`);
+      }
+    }
+  }
+});
+
+test('換算成螢幕 px：同樣隔 5 個圖座標單位，圖寬 720 時不畫、1440 寬（約 7.4px）時要畫', () => {
+  const box = boxAt(200, 100);
+  const it = { cx: 190, cy: 96, r: 6 };
+  assert.equal(attachLeader({ box }, it, 100, LEADER_MIN_PX * 1).leader, null);
+  assert.ok(attachLeader({ box }, it, 100, LEADER_MIN_PX * (720 / 1070)).leader);
+});
+
+test('placeLabels：近處第 0 行緊貼（約 3px）不畫引線；錯開幾行、距離 ≥ 6px 的有引線；1440 寬的換算也一樣', () => {
+  for (const unit of [1, 720 / 1070, 720 / 730]) {
+    const mk = (key, cx, cy) => ({ key, text: `測試子${key}… C-${key}`, cx, cy, r: 10 * unit, region: regionOf(cx, cy) });
+    // 三顆泡泡上下很近：第一顆放右邊第 0 行，後兩顆的右邊第 0 行被佔，錯開 1～2 行
+    const items = [mk('A', 400, 200), mk('B', 396, 203), mk('C', 392, 206)];
+    const soft = items.map(bubble);
+    const res = placeLabels(items, { frame, width, soft, unit });
+    check(items, res, unit);
+    const a = res.placed.find((l) => l.key === 'A');
+    assert.equal(a.lines, 0); assert.equal(a.leader, null);
+    assert.ok(Math.abs(gapToBubble(textBox(a.box), items[0]) / unit - 3) < 1e-6, '緊貼約 3px');
+    assert.ok(res.placed.some((l) => l.leader), '錯開的有引線');
+  }
+});
+
+test('隨機 200 組（1440 寬的換算）：引線只看距離、不互疊、留在同一區', () => {
+  const unit = 720 / 1070;
+  let seed = 42; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  for (let t = 0; t < 200; t += 1) {
+    const n = 2 + Math.floor(rnd() * 10);
+    const items = Array.from({ length: n }, (_, i) => {
+      const cx = 70 + rnd() * 560; const cy = 40 + rnd() * 300 * (t % 2 ? 0.3 : 1);
+      return { key: `q${i}`, text: `${'測試丑虛構公司'.slice(0, 2 + Math.floor(rnd() * 5))}… C-${i}`, cx, cy, r: (4 + rnd() * 14) * unit, region: regionOf(cx, cy) };
+    });
+    const res = placeLabels(items, { frame, width, soft: items.map(bubble), unit });
+    check(items, res, unit);
+  }
 });

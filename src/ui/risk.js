@@ -15,7 +15,7 @@ import { quadAxis } from '../calc/insights.js';
 import { el } from './dom.js';
 import { svg, monthShort } from './charts.js';
 import { tickMoney, medianNote } from './insights.js';
-import { placeLabels, attachLeader } from './labelPlace.js';
+import { placeLabels, attachLeader, LEADER_MIN_PX } from './labelPlace.js';
 
 const r2 = (x) => Math.round(x * 100) / 100;
 
@@ -202,6 +202,7 @@ export function riskBlock(ctx) {
       soft: q.plotted.map((p) => { const rr = radius(p) * k; const cx = xs(p.revenue); const cy = ys(p.drop); return { x0: cx - rr, x1: cx + rr, y0: cy - rr, y1: cy + rr }; }),
       frame: { x0: L + 2, x1: L + PW - 2, y0: T + 2, y1: T + PH - 2 },
       width: labelW,
+      unit: k, // 每 1 螢幕 px 等於幾個圖座標單位
     });
   const nameLayer = svg('g', { class: 'rk-names', ...hide });
   chart.append(nameLayer);
@@ -213,15 +214,14 @@ export function riskBlock(ctx) {
     const { placed: labels, skipped: unlabeled } = layout(items, k);
     const lines = svg('g', {}); const texts = svg('g', {});
     nameLayer.replaceChildren(lines, texts);
-    // 先照擺放位置寫字、量實際字寬，再把引線接到實際字框靠泡泡那一邊（attachLeader）
+    // 先照擺放位置寫字、量實際字寬，再讓字靠泡泡那一邊對齊；實際字框到泡泡邊緣 ≥ 6px 才畫引線（attachLeader）
     for (const lb of labels) {
       const it = items.find((x) => x.key === lb.key);
       const t = svg('text', { class: 'rk-name', x: r2(lb.box.x0 + 1), y: r2(lb.y), 'data-key': lb.key, 'data-lines': String(lb.lines) }, lb.text);
       texts.append(t);
       let tw = 0;
       try { tw = t.getComputedTextLength(); } catch { tw = 0; }
-      const others = [...labels.filter((o) => o !== lb).map((o) => o.box), ...hardBoxes];
-      const fit = attachLeader(lb, it, tw, others);
+      const fit = attachLeader(lb, it, tw, LEADER_MIN_PX * k);
       t.setAttribute('x', r2(fit.x));
       if (fit.anchor !== 'start') t.setAttribute('text-anchor', fit.anchor);
       if (fit.leader) lines.append(svg('line', { class: 'rk-leader', x1: r2(fit.leader.x1), y1: r2(fit.leader.y1), x2: r2(fit.leader.x2), y2: r2(fit.leader.y2), 'data-key': lb.key }));
