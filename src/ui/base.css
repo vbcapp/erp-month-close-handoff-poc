@@ -369,6 +369,45 @@ tr.is-flash { animation: flash 1.6s var(--ease); }
 .toast[data-tone='warn'] { background: var(--warn); color: #fff; }
 .toast[data-tone='bad'] { background: var(--bad); color: #fff; }
 
+/* ---------- 保存（v2.5）：頂列數字、歷史紀錄、之前的交接包、貼回還原紀錄 ---------- */
+.status-saved { display: inline-flex; align-items: baseline; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; white-space: nowrap; }
+button.status-saved { cursor: help; }
+.status-sep { color: var(--bar-ink-2); margin: 0 2px; }
+.status-memory { color: var(--warn); font-weight: 500; }
+.status-reset { margin-left: 8px; align-self: center; padding: 1px 10px; font-size: 12px; line-height: 1.7; border-radius: 999px; border: 1px solid currentColor; background: transparent; color: var(--bar-ink-2); white-space: nowrap; transition: color .18s, border-color .18s; }
+.status-reset:hover { color: var(--bar-ink); }
+.notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 14px 0 0; font-size: 14px; }
+.notice-x { padding: 2px 12px; font-size: 13px; }
+.history-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin-top: 14px; overflow: hidden; }
+.history-box > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; cursor: pointer; list-style: none; font-weight: 600; font-size: 14.5px; }
+.history-box > summary::-webkit-details-marker { display: none; }
+.history-box > summary:hover { background: var(--surface-2); }
+.hist-list, .old-ho-list, .dec-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-2); }
+.hist { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 18px; border-bottom: 1px solid var(--line-2); }
+.hist:last-child, .old-ho:last-child, .dec:last-child { border-bottom: 0; }
+.hist.is-current { background: var(--surface-2); }
+.hist-main { display: grid; gap: 2px; min-width: 0; }
+.hist-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 500; overflow-wrap: anywhere; }
+.hist-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12.5px; color: var(--ink-3); }
+.hist-actions { display: flex; gap: 8px; flex: none; }
+.hist-actions .btn, .old-ho-actions .btn, .dec-actions .btn { padding: 4px 14px; font-size: 13px; }
+.tag--ok { background: var(--ok-soft); color: var(--ok); }
+.old-ho, .dec { border-bottom: 1px solid var(--line-2); }
+.old-ho > details > summary, .dec > details > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 10px 18px; cursor: pointer; list-style: none; font-size: 13.5px; }
+.old-ho > details > summary::-webkit-details-marker, .dec > details > summary::-webkit-details-marker { display: none; }
+.old-ho > details > summary .chev, .dec > details > summary .chev { margin-left: auto; }
+.old-ho-date, .dec-date, .dec-count { color: var(--ink-2); }
+.dec-unk { color: var(--warn); }
+.old-ho-body, .dec-body { padding: 0 18px 16px; display: grid; gap: 10px; min-width: 0; }
+.old-ho-actions, .dec-actions { display: flex; gap: 8px; }
+.handoff-pre--old { background: var(--term-bg); border-radius: var(--radius-sm); max-height: 50vh; }
+.dec-raw > summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
+.dec-reply { margin: 8px 0 0; padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.7 var(--font-ui); background: var(--surface-2); border: 1px solid var(--line-2); border-radius: var(--radius-sm); max-height: 40vh; overflow: auto; }
+.restore-foot.is-warn { color: var(--warn); }
+.confirm-body p { margin: 0 0 12px; color: var(--ink-2); font-size: 14px; }
+.confirm-body p:last-child { margin-bottom: 18px; }
+.confirm-body strong { color: var(--ink); }
+
 /* ---------- 動態 ---------- */
 .reveal { opacity: 0; }
 .is-ready .reveal { animation: rise .6s var(--ease) forwards; }
@@ -396,8 +435,10 @@ tr.is-flash { animation: flash 1.6s var(--ease); }
   .issue-line { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 @media (max-width: 560px) {
-  .brand-s, .status-storage, .status-local span:last-child { display: none; }
-  /* 手機上頂部列只留圖示與對外連線，名稱已在大標題出現 */
+  .brand-s, .status-local span:last-child, .status-saved-l, .status-sep + .status-l { display: none; }
+  /* 手機上頂部列只留圖示、對外連線、已保存數字與重置，名稱已在大標題出現 */
+  .status-reset { margin-left: 4px; padding: 0 8px; }
+  .hist-actions { width: 100%; }
   .brand-txt { display: none; }
   .hero h1 { word-break: normal; }
   .stat { min-width: 0; flex: 1 1 40%; }

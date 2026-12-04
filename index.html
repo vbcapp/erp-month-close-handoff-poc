@@ -20,7 +20,14 @@
       <div class="status" role="status" aria-live="polite" aria-label="安全狀態">
         <span class="status-item status-local"><span class="led" aria-hidden="true"></span><span>本機處理</span></span>
         <span class="status-item"><span class="status-l">對外連線</span><b class="status-v" data-live="outbound">0</b><span class="status-u">次</span></span>
-        <span class="status-item status-storage" title="只算本網站寫入瀏覽器的次數；瀏覽器擴充功能寫的資料不算，另外列在技術檢查面板"><span class="status-l">瀏覽器儲存</span><b class="status-v" data-live="storage">0</b><span class="status-u">次</span></span>
+        <span class="status-item status-saved" data-saved-wrap>
+          <button type="button" class="status-saved" data-saved-info aria-describedby="saved-note">
+            <span class="status-l status-saved-l">這台電腦已保存</span><b class="status-v" data-live="uploads">—</b><span class="status-u">筆紀錄</span><span class="status-sep" aria-hidden="true">｜</span><span class="status-l">目前代號</span><b class="status-v" data-live="codes">—</b><span class="status-u">個</span>
+          </button>
+          <span class="status-memory" data-memory-top hidden>這次不會保存</span>
+          <button type="button" class="status-reset" data-reset-codes hidden>重置代號</button>
+          <span class="sr-only" id="saved-note" data-saved-note></span>
+        </span>
       </div>
     </div>
   </header>
@@ -35,7 +42,7 @@
           <li><b>②</b>看月結報表</li>
           <li><b>③</b>複製交接包給 AI，再把回覆貼回來還原</li>
         </ol>
-        <p class="assure"><span class="assure-ico" aria-hidden="true"></span>檔案只在這個瀏覽器分頁裡處理，不會上傳；關閉分頁就清除。</p>
+        <p class="assure"><span class="assure-ico" aria-hidden="true"></span>檔案只在這台電腦的瀏覽器裡處理和保存，不會上傳到任何地方。</p>
       </div>
     </section>
 
@@ -47,7 +54,7 @@
         <li data-step="handoff"><a href="#sec-handoff"><span class="step-n" data-b="04"></span><span class="step-t">AI 交接包</span><span class="step-d" data-step-note="handoff">只有代號與彙總數字</span></a></li>
         <li data-step="restore"><a href="#sec-restore"><span class="step-n" data-b="05"></span><span class="step-t">貼回還原</span><span class="step-d" data-step-note="restore">代號換回客戶名稱</span></a></li>
       </ol>
-      <p class="steps-foot">原始資料與代號對照表只在這個分頁的記憶體裡，關掉分頁就消失。</p>
+      <p class="steps-foot">上傳的檔案、代號對照表和還原紀錄存在這台電腦的瀏覽器裡（沒有加密），不會上傳。</p>
     </nav>
 
     <main class="main">
@@ -65,6 +72,8 @@
             <span class="dz-sub">民國年、全形數字、帶 BOM 都看得懂；統編與單號會保留開頭的 0</span>
           </span>
         </label>
+        <div data-slot="notices"></div>
+        <div data-slot="history"></div>
         <div class="file-result" data-slot="file" hidden></div>
       </section>
 
@@ -102,6 +111,7 @@
           <button type="button" class="btn btn-primary btn-lg" data-make-handoff>產生 AI 交接包</button>
         </div>
         <div data-slot="handoff"></div>
+        <div data-slot="handoff-history"></div>
       </section>
 
       <!-- 伍 貼回還原 -->
@@ -112,19 +122,19 @@
         </div>
         <div class="restore-in">
           <label class="sr-only" for="reply">AI 回覆</label>
-          <textarea id="reply" data-reply rows="7" spellcheck="false" placeholder="把 AI 的回覆貼在這裡，再按「還原」。代號（例如 C-7KQ3）會換回這次上傳檔案裡的客戶名稱。"></textarea>
+          <textarea id="reply" data-reply rows="7" spellcheck="false" placeholder="把 AI 的回覆貼在這裡，再按「還原」。代號（例如 C-7KQ3）會換回目前顯示這筆紀錄裡的客戶名稱。"></textarea>
           <div class="restore-actions">
             <span class="hint" data-reply-count>0 字</span>
             <button type="button" class="btn btn-primary" data-restore>還原</button>
           </div>
         </div>
         <div data-slot="restore"></div>
+        <div data-slot="decisions"></div>
       </section>
 
       <footer class="foot">
         <div class="foot-row">
-          <button type="button" class="btn btn-quiet" data-clear>清除這次資料</button>
-          <span class="hint">所有計算都在這個瀏覽器分頁完成，網站不連任何伺服器、不呼叫 AI。</span>
+          <span class="hint">所有計算都在這台電腦的瀏覽器裡完成，網站不連任何伺服器、不呼叫 AI。</span>
         </div>
         <details class="tech" data-tech>
           <summary><span>技術檢查資訊（給測試人員）</span><span class="chev" aria-hidden="true"></span></summary>
@@ -137,7 +147,7 @@
   <dialog class="confirm" data-confirm>
     <form method="dialog">
       <h3 data-confirm-title>確認</h3>
-      <p data-confirm-text></p>
+      <div class="confirm-body" data-confirm-text></div>
       <div class="confirm-actions">
         <button value="cancel" class="btn btn-quiet">取消</button>
         <button value="ok" class="btn btn-danger" data-confirm-ok>仍要繼續</button>

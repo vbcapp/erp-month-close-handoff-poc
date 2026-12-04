@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "純前端：ERP 訂單明細清洗、月結報表、假名化 AI 交接包（資料只在瀏覽器分頁記憶體內處理）",
+  "description": "純前端：ERP 訂單明細清洗、月結報表、假名化 AI 交接包（資料只在這台電腦的瀏覽器裡處理和保存，不上傳）",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -13,6 +13,7 @@
   "devDependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@fontsource/ibm-plex-sans": "^5.3.0",
+    "fake-indexeddb": "^6.2.8",
     "vite": "^8.4.1"
   }
 }

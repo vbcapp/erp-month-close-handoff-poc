@@ -157,7 +157,7 @@ test('還原：HTML 與指令只當文字；提到聯絡資料或價格時加一
 });
 
 test('還原：還沒上傳檔案、空白、超過長度上限都有白話提示', () => {
-  assert.equal(restoreReply('C-7KQ3', null).message, '請先上傳 ERP 匯出檔，網站才知道代號對應哪一家客戶。');
+  assert.equal(restoreReply('C-7KQ3', null).message, '請先上傳 ERP 匯出檔，或從歷史紀錄打開一筆，網站才知道代號對應哪一家客戶。');
   const names = new Map([['C-7KQ3', 'x']]);
   assert.equal(restoreReply('  ', names).ok, false);
   assert.equal(restoreReply('a'.repeat(100001), names).ok, false);

@@ -8,16 +8,60 @@ import { APP_VERSION, OVERDUE_BUCKETS } from '../config.js';
 import { RULES_NOTICE, SCOPE_LABEL, RESULT, UI_WORDS } from '../issueText.js';
 import { fmtMoney, fmtPct, fmtPoints, fmtPrice, fmtInt } from '../calc/util.js';
 import { bucketLabels } from '../calc/report.js';
-import { handoffFileName } from '../handoff/buildHandoff.js';
-import { greenMessage, conclusionMessage, coincidenceMessage, CHECK_GROUPS, PRICE_GROUP } from '../handoff/selfCheck.js';
+import { handoffFileName, taipeiStamp } from '../handoff/buildHandoff.js';
+import { selfCheck, greenMessage, conclusionMessage, coincidenceMessage, CHECK_GROUPS, PRICE_GROUP } from '../handoff/selfCheck.js';
 import { summaryText, RESTORE_MESSAGES } from '../restore/restore.js';
-import { createSession } from '../session.js';
+import { createSession, parseFile, isSavable, storableHandoff } from '../session.js';
+import { openStore, DB_NAME, DB_VERSION } from '../store/db.js';
+import { saveUploadOrFallback, decisionData, replayDecision, STORE_MESSAGES } from '../store/persist.js';
 import { el, $, $$, fill, reduceMotion } from './dom.js';
 
 const session = createSession();
 
 // ============================================================
-// 安全狀態：對外連線、被擋下的連線、瀏覽器儲存
+// 保存（儲存與代號規格 v2.5）
+// ------------------------------------------------------------
+// mode：'pending' 還在打開資料庫；'idb' 存在這台電腦的瀏覽器（IndexedDB）；'memory' 瀏覽器不讓存，只放記憶體
+// 這個分頁開著哪一筆：sessionStorage 只存紀錄編號（5-4），不存任何檔案內容、名稱或代號
+// ============================================================
+const persist = {
+  mode: 'pending',
+  store: null,
+  summary: null,
+  history: [],
+  decisions: [],
+  notices: [], // { id, text, tone }
+  replayMismatch: [], // 回看貼回還原紀錄時，重新還原和存下的文字不同（第六節）
+  estimate: null,
+  tableCounts: null,
+};
+const OPEN_KEY = 'erp-month-close-handoff:open-record';
+const CHANNEL_NAME = 'erp-month-close-handoff';
+let channel = null;
+
+function getOpenId() {
+  try { return window.sessionStorage.getItem(OPEN_KEY); } catch { return null; }
+}
+function setOpenId(id) {
+  try {
+    if (id) window.sessionStorage.setItem(OPEN_KEY, id);
+    else window.sessionStorage.removeItem(OPEN_KEY);
+  } catch { /* 不能存就算了：重新整理會改開最新一筆 */ }
+}
+
+/** 另一個分頁的通知（BroadcastChannel：同一個網址的分頁之間在電腦內部傳話，不經過網路） */
+function broadcast(type, id = null) {
+  try { channel?.postMessage({ type, id }); } catch { /* 略過 */ }
+}
+
+function addNotice(text, tone = 'warn') {
+  if (persist.notices.some((n) => n.text === text)) return;
+  persist.notices.push({ id: `${Date.now()}-${Math.random()}`, text, tone });
+  renderNotices();
+}
+
+// ============================================================
+// 安全狀態：對外連線、被擋下的連線
 // ============================================================
 const net = { outbound: 0, blocked: 0 };
 
@@ -34,45 +78,9 @@ function watchNetwork() {
   document.addEventListener('securitypolicyviolation', () => { net.blocked += 1; updateLive(); });
 }
 
-// 頁首「瀏覽器儲存」只算本網站自己寫入的次數。
-// 做法：在頁面這一層攔下 localStorage／sessionStorage 寫入、開 IndexedDB、寫 Cookie 的呼叫並計數。
-// 瀏覽器擴充功能（例如翻譯工具）在自己的隔離環境執行，不經過這裡，所以不會被算進來；
-// 這個網址底下已經有的資料（多半是擴充功能寫的）另外在技術檢查面板列出，不混在一起。
-const siteWrites = { count: 0 };
-function watchStorage() {
-  const bump = () => { siteWrites.count += 1; queueMicrotask(updateLive); };
-  try {
-    for (const name of ['setItem']) {
-      const orig = Storage.prototype[name];
-      Storage.prototype[name] = function patched(...args) { bump(); return orig.apply(this, args); };
-    }
-  } catch { /* 沒有 Storage 就不用攔 */ }
-  try {
-    const orig = IDBFactory.prototype.open;
-    IDBFactory.prototype.open = function patched(...args) { bump(); return orig.apply(this, args); };
-  } catch { /* 同上 */ }
-  try {
-    const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
-    if (desc?.set) {
-      Object.defineProperty(document, 'cookie', {
-        configurable: true,
-        get() { return desc.get.call(document); },
-        set(v) { bump(); desc.set.call(document, v); },
-      });
-    }
-  } catch { /* 同上 */ }
-}
-
-function storageCount() {
-  return siteWrites.count;
-}
-
-/** 這個網址底下已經有的瀏覽器資料（不一定是本網站寫的，例如擴充功能） */
-function existingStorageEntries() {
-  let n = 0;
-  try { n += window.localStorage.length; } catch { /* 被封鎖視為 0 */ }
-  try { n += window.sessionStorage.length; } catch { /* 同上 */ }
-  return n;
+/** 這個網址底下 localStorage 已經有的資料（本網站不寫 localStorage；有的話多半是瀏覽器擴充功能寫的） */
+function localStorageEntries() {
+  try { return window.localStorage.length; } catch { return 0; }
 }
 
 function cspStatus() {
@@ -83,12 +91,38 @@ function cspStatus() {
 
 function updateLive() {
   const out = $('[data-live="outbound"]');
-  const st = $('[data-live="storage"]');
   out.textContent = String(net.outbound);
   out.dataset.tone = net.outbound ? 'bad' : 'ok';
-  const n = storageCount();
-  st.textContent = String(n);
-  st.dataset.tone = n ? 'bad' : 'ok';
+  renderSaved();
+  if ($('[data-tech]')?.open) renderTech();
+}
+
+/** 頂列（10-1）：已保存幾筆、目前代號幾個；只放記憶體時顯示「這次不會保存」 */
+function renderSaved() {
+  const info = $('[data-saved-info]');
+  const mem = $('[data-memory-top]');
+  const reset = $('[data-reset-codes]');
+  const idb = persist.mode === 'idb';
+  info.hidden = persist.mode === 'memory';
+  mem.hidden = persist.mode !== 'memory';
+  reset.hidden = !idb;
+  info.title = STORE_MESSAGES.storageNote;
+  $('[data-saved-note]').textContent = persist.mode === 'memory' ? STORE_MESSAGES.memoryBanner : STORE_MESSAGES.storageNote;
+  const sm = persist.summary;
+  $('[data-live="uploads"]').textContent = idb && sm ? String(sm.uploads) : '—';
+  $('[data-live="codes"]').textContent = idb && sm ? String(sm.currentCodes) : '—';
+}
+
+/** 重新讀頂列數字和歷史紀錄清單（另一個分頁改過也會跟著更新） */
+async function refreshMeta() {
+  if (persist.mode !== 'idb') { renderSaved(); renderHistory(); return; }
+  try {
+    const [summary, history] = await Promise.all([persist.store.summary(), persist.store.listUploads()]);
+    persist.summary = summary;
+    persist.history = history;
+  } catch { /* 讀不到就維持上一次的數字 */ }
+  renderSaved();
+  renderHistory();
   if ($('[data-tech]')?.open) renderTech();
 }
 
@@ -170,18 +204,22 @@ function toast(msg, tone = 'ok') {
   t.dataset.tone = tone;
   t.classList.add('is-on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('is-on'), 2600);
+  toastTimer = setTimeout(() => t.classList.remove('is-on'), Math.max(2600, msg.length * 110));
 }
 
-function confirmDialog(title, text, okLabel = '仍要繼續') {
+/**
+ * 確認視窗。body 可以是一句話，或幾個段落（元素陣列）。預設焦點在「取消」。
+ */
+function confirmDialog(title, body, okLabel = '仍要繼續') {
   const d = $('[data-confirm]');
   $('[data-confirm-title]', d).textContent = title;
-  $('[data-confirm-text]', d).textContent = text;
+  fill($('[data-confirm-text]', d), typeof body === 'string' ? el('p', {}, body) : body);
   $('[data-confirm-ok]', d).textContent = okLabel;
   return new Promise((resolve) => {
     d.addEventListener('close', () => resolve(d.returnValue === 'ok'), { once: true });
     d.returnValue = '';
     d.showModal();
+    $('button[value="cancel"]', d).focus();
   });
 }
 
@@ -222,19 +260,78 @@ async function handleFile(file) {
   if (!file) return;
   const zone = $('[data-dropzone]');
   zone.classList.add('is-busy');
+  let saveMessage = null;
   try {
     const buf = await file.arrayBuffer();
-    session.load(new Uint8Array(buf), file.name);
+    const parsed = parseFile(new Uint8Array(buf), file.name);
+    if (persist.mode === 'idb' && isSavable(parsed)) {
+      // 讀檔、清洗都在交易之外先做完；發代號＋存紀錄在同一個交易（4-2）
+      const r = await saveUploadOrFallback(persist.store, { parsed, fileBytes: buf, appVersion: APP_VERSION });
+      session.open(parsed, { codeSnapshot: r.codeSnapshot, record: r.persisted ? recordMeta(r.record) : { persisted: false, message: r.message } });
+      if (r.persisted) {
+        setOpenId(r.record.id);
+        broadcast('uploaded', r.record.id);
+      } else {
+        saveMessage = r.message;
+      }
+    } else {
+      // 讀不懂的檔案不存、不發代號（5-1）；只放記憶體時每次亂數發代號（第九節）
+      session.open(parsed, { record: { persisted: false } });
+    }
   } catch (err) {
     session.fail(file.name, err);
   } finally {
     zone.classList.remove('is-busy');
   }
+  persist.decisions = [];
   $('[data-reply]').value = '';
   updateReplyCount();
   renderAll();
+  await refreshMeta();
   const s = session.state;
-  if (s && !s.failed) toast(`讀完了：${fmtInt(s.read.meta.dataRows)} 列`);
+  if (saveMessage) addNotice(saveMessage, 'bad');
+  else if (s && !s.failed) toast(`讀完了：${fmtInt(s.read.meta.dataRows)} 列${s.record?.persisted ? '，已保存' : ''}`);
+}
+
+function recordMeta(rec) {
+  return { id: rec.id, fileName: rec.fileName, uploadedAt: rec.uploadedAt, setNo: rec.setNo, persisted: true, deleted: false };
+}
+
+/** 打開一筆上傳紀錄（5-2）：從原始位元組重新讀檔、清洗、計算，用當時的代號快照與基準日 */
+async function openRecord(id) {
+  const rec = await persist.store.getUpload(id);
+  if (!rec) return false;
+  const parsed = parseFile(new Uint8Array(rec.fileBytes), rec.fileName);
+  session.open(parsed, { codeSnapshot: rec.codeSnapshot, closingDate: rec.closingDate, handoffs: rec.handoffs, record: recordMeta(rec) });
+  setOpenId(id);
+  try { persist.decisions = await persist.store.listDecisions(id); } catch { persist.decisions = []; }
+  $('[data-reply]').value = '';
+  updateReplyCount();
+  return true;
+}
+
+/** 這個分頁開著的紀錄已被刪除（另一個分頁刪的，或寫入時才發現） */
+function markRecordDeleted() {
+  const rec = session.state?.record;
+  if (!rec?.persisted || rec.deleted) return;
+  rec.deleted = true;
+  // 開著的紀錄編號留著：重新整理時才知道「原本開著的那一筆已刪除」，改開最新一筆並提示（5-3）
+  addNotice(STORE_MESSAGES.recordDeletedElsewhere);
+  renderHistory();
+}
+
+/** 寫入開著的紀錄（基準日、交接包）；紀錄已被刪除就不寫，畫面照常 */
+async function saveToRecord(mutate) {
+  const rec = session.state?.record;
+  if (persist.mode !== 'idb' || !rec?.persisted) return;
+  if (rec.deleted) { toast(STORE_MESSAGES.recordDeletedNotSaved, 'warn'); return; }
+  try {
+    const updated = await persist.store.updateUpload(rec.id, mutate);
+    if (!updated) { markRecordDeleted(); toast(STORE_MESSAGES.recordDeletedNotSaved, 'warn'); return; }
+    await refreshMeta();
+  } catch {
+    toast('這次的變更沒有保存成功，請重新整理後再試一次。', 'warn');
+  }
 }
 
 // ============================================================
@@ -573,10 +670,14 @@ async function onDownloadHandoff() {
   const s = session.state;
   if (!s?.handoff || s.handoffStale) return;
   if (!(await guardRed('下載'))) return;
+  downloadHandoff(s.handoff);
+}
+
+function downloadHandoff(h) {
   // UTF-8（不加 BOM）、換行一律 LF；內容就是畫面上那一個字串
-  const blob = new Blob([new TextEncoder().encode(s.handoff.text)], { type: 'text/plain;charset=utf-8' });
+  const blob = new Blob([new TextEncoder().encode(h.text)], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
-  const a = el('a', { href: url, download: handoffFileName(s.handoff.closingDate) });
+  const a = el('a', { href: url, download: handoffFileName(h.closingDate) });
   document.body.append(a);
   a.click();
   a.remove();
@@ -584,21 +685,68 @@ async function onDownloadHandoff() {
   toast('已下載交接包');
 }
 
+/** 這筆紀錄之前產生的交接包（5-2、5-5）：最近一份以外的，展開可看全文、複製、下載 */
+function renderHandoffHistory() {
+  const slot = $('[data-slot="handoff-history"]');
+  const s = session.state;
+  const older = s && !s.failed ? s.handoffs.slice(0, -1) : [];
+  if (!older.length) { slot.replaceChildren(); return; }
+  const items = older.map((h, i) => ({ h, i })).reverse().map(({ h, i }) => {
+    const pre = el('pre', { class: 'handoff-pre handoff-pre--old', tabindex: '0', 'aria-label': '之前產生的交接包全文' });
+    pre.textContent = h.text;
+    const stale = h.closingDate !== s.closingDate;
+    return el('li', { class: 'old-ho' },
+      el('details', {},
+        el('summary', {},
+          el('span', { class: 'old-ho-when mono' }, `${taipeiStamp(new Date(h.generatedAt))} 產生`),
+          el('span', { class: 'old-ho-date' }, `基準日 ${h.closingDate}`),
+          stale ? el('span', { class: 'tag tag--warn' }, '已過期，請重新產生') : null,
+          el('span', { class: 'chev', 'aria-hidden': 'true' })),
+        el('div', { class: 'old-ho-body' },
+          el('div', { class: 'old-ho-actions' },
+            el('button', { type: 'button', class: 'btn btn-ghost', 'data-copy-old-handoff': String(i) }, '複製'),
+            el('button', { type: 'button', class: 'btn btn-ghost', 'data-download-old-handoff': String(i) }, '下載 .txt')),
+          pre)));
+  });
+  fill(slot, el('details', { class: 'history-box' },
+    el('summary', {}, el('span', {}, `這筆紀錄之前產生的交接包（${older.length} 份）`), el('span', { class: 'chev', 'aria-hidden': 'true' })),
+    el('ul', { class: 'old-ho-list' }, items)));
+}
+
+async function onOldHandoff(i, action) {
+  const s = session.state;
+  const h = s?.handoffs?.[i];
+  if (!h || i >= s.handoffs.length - 1) return;
+  const check = selfCheck(h, s.read, s.clean);
+  if (check.level === 'red' && !(await confirmDialog('交接包裡發現原始資料', `自我檢查在這份交接包裡找到 ${check.red.length} 處原始值。確定要${action}嗎？`, `仍要${action}`))) return;
+  if (action === '下載') { downloadHandoff(h); return; }
+  const ok = await copyText(h.text);
+  toast(ok ? '已複製這份交接包' : '這個瀏覽器擋住了一鍵複製，請點一下交接包全文，按 Ctrl＋A 全選、Ctrl＋C 複製', ok ? 'ok' : 'warn');
+}
+
 // ============================================================
 // 渲染：貼回還原
 // ============================================================
+/** 還原結果（已還原：淡底色；查無此代號：原樣保留並標示）。一律用文字節點，不解析任何內容。 */
+function restoredNode(result, label = '還原後的回覆') {
+  const out = el('div', { class: 'restore-out', tabindex: '0', 'aria-label': label });
+  for (const seg of result.segments) {
+    if (seg.type === 'text') out.append(document.createTextNode(seg.text));
+    else if (seg.type === 'restored') out.append(el('mark', { class: 'rs', title: `原代號 ${seg.original}`, tabindex: '0', 'data-code': seg.code }, seg.name));
+    else out.append(el('span', { class: 'unk', title: '這筆紀錄的代號對照表裡沒有這個代號，原樣保留' }, seg.original, el('small', {}, '查無此代號')));
+  }
+  return out;
+}
+
+/** 這次還原有沒有保存（顯示在還原結果下方） */
+let restoreFoot = null;
+
 function renderRestore(result) {
   const slot = $('[data-slot="restore"]');
   if (!result) { slot.replaceChildren(); return; }
   if (!result.ok) {
     fill(slot, el('div', { class: 'callout callout--warn enter' }, el('strong', {}, result.message)));
     return;
-  }
-  const out = el('div', { class: 'restore-out', tabindex: '0', 'aria-label': '還原後的回覆' });
-  for (const seg of result.segments) {
-    if (seg.type === 'text') out.append(document.createTextNode(seg.text));
-    else if (seg.type === 'restored') out.append(el('mark', { class: 'rs', title: `原代號 ${seg.original}`, tabindex: '0', 'data-code': seg.code }, seg.name));
-    else out.append(el('span', { class: 'unk', title: '這次的對照表裡沒有這個代號，原樣保留' }, seg.original, el('small', {}, '查無此代號')));
   }
   const sm = result.summary;
   fill(slot, el('div', { class: 'restore-result enter' },
@@ -608,8 +756,177 @@ function renderRestore(result) {
         summaryText(sm)),
       sm.sensitive ? el('p', { class: 'restore-sens' }, RESTORE_MESSAGES.sensitive) : null,
       el('button', { type: 'button', class: 'btn btn-ghost', 'data-copy-restore': '' }, '複製還原後文字')),
-    out,
-    el('p', { class: 'hint restore-foot' }, '已還原的地方以淡底色標示，滑過或點一下可以看原本的代號。還原結果不會存起來，關閉分頁就消失。')));
+    restoredNode(result),
+    el('p', { class: `hint restore-foot${restoreFoot?.tone === 'warn' ? ' is-warn' : ''}` },
+      '已還原的地方以淡底色標示，滑過或點一下可以看原本的代號。', restoreFoot ? restoreFoot.text : '')));
+}
+
+/** 按「還原」：還原只用這筆紀錄的代號快照；能存就存一筆貼回還原紀錄（第六節） */
+async function onRestore() {
+  const text = $('[data-reply]').value;
+  const r = session.restore(text);
+  restoreFoot = null;
+  const s = session.state;
+  if (r.ok) {
+    const rec = s.record;
+    if (persist.mode !== 'idb') restoreFoot = { text: '這次不會保存，關閉分頁就會消失。', tone: 'warn' };
+    else if (!rec?.persisted) restoreFoot = { text: STORE_MESSAGES.restoreUnsavedUpload, tone: 'warn' };
+    else if (rec.deleted) restoreFoot = { text: STORE_MESSAGES.recordDeletedRestore, tone: 'warn' };
+    else {
+      try {
+        const res = await persist.store.addDecision(rec.id, decisionData(s, text, r));
+        if (res.status === 'saved') {
+          persist.decisions.push(res.record);
+          restoreFoot = { text: '這次還原已保存在這筆紀錄下，之後可以在「貼回還原紀錄」回看。' };
+          broadcast('decided', rec.id);
+        } else if (res.status === 'duplicate') {
+          restoreFoot = { text: STORE_MESSAGES.duplicate };
+        } else {
+          markRecordDeleted();
+          restoreFoot = { text: STORE_MESSAGES.recordDeletedRestore, tone: 'warn' };
+        }
+      } catch {
+        restoreFoot = { text: STORE_MESSAGES.restoreNotSaved, tone: 'warn' };
+      }
+    }
+    if (restoreFoot) toast(restoreFoot.text, restoreFoot.tone || 'ok');
+  }
+  renderRestore(r);
+  renderDecisions();
+  renderSteps();
+  refreshMeta();
+}
+
+/** 這筆紀錄下的貼回還原紀錄（第六節）：最新在最上面；展開看還原後內容與 AI 回覆原文 */
+function renderDecisions() {
+  const slot = $('[data-slot="decisions"]');
+  const s = session.state;
+  const list = s && !s.failed ? persist.decisions : [];
+  if (!list.length) { slot.replaceChildren(); return; }
+  const items = list.map((d, i) => ({ d, i })).reverse().map(({ d, i }) => {
+    const rp = replayDecision(d, s.nameByCode);
+    if (!rp.same && !persist.replayMismatch.includes(d.id)) persist.replayMismatch.push(d.id);
+    const body = rp.same ? restoredNode(rp.result, '當時還原後的內容') : el('div', { class: 'restore-out', tabindex: '0' }, d.restoredText);
+    const reply = el('pre', { class: 'dec-reply' });
+    reply.textContent = d.replyText;
+    return el('li', { class: 'dec' },
+      el('details', {},
+        el('summary', {},
+          el('span', { class: 'dec-when mono' }, taipeiStamp(new Date(d.createdAt))),
+          el('span', { class: 'dec-date' }, `基準日 ${d.closingDate}`),
+          el('span', { class: 'dec-count' }, `還原 ${d.restoredCount} 處（${d.restoredClients} 家）`),
+          d.unknownCodes.length ? el('span', { class: 'dec-unk' }, `查無此代號：${d.unknownCodes.join('、')}`) : null,
+          el('span', { class: 'chev', 'aria-hidden': 'true' })),
+        el('div', { class: 'dec-body' },
+          el('div', { class: 'dec-actions' }, el('button', { type: 'button', class: 'btn btn-ghost', 'data-copy-decision': String(i) }, '複製還原後文字')),
+          body,
+          el('details', { class: 'dec-raw' }, el('summary', {}, 'AI 回覆原文'), reply))));
+  });
+  fill(slot, el('details', { class: 'history-box', open: true },
+    el('summary', {}, el('span', {}, `貼回還原紀錄（${list.length} 筆）`), el('span', { class: 'chev', 'aria-hidden': 'true' })),
+    el('ul', { class: 'dec-list' }, items)));
+}
+
+// ============================================================
+// 渲染：提示、歷史紀錄
+// ============================================================
+function renderNotices() {
+  const slot = $('[data-slot="notices"]');
+  const list = [];
+  if (persist.mode === 'memory') list.push(el('div', { class: 'callout callout--warn notice' }, el('span', {}, STORE_MESSAGES.memoryBanner)));
+  for (const n of persist.notices) {
+    list.push(el('div', { class: `callout callout--${n.tone} notice enter` },
+      el('span', {}, n.text),
+      el('button', { type: 'button', class: 'btn btn-quiet notice-x', 'data-dismiss-notice': n.id }, '知道了')));
+  }
+  fill(slot, list);
+}
+
+function renderHistory() {
+  const slot = $('[data-slot="history"]');
+  if (persist.mode !== 'idb' || !persist.history.length) { slot.replaceChildren(); return; }
+  const wasOpen = $('details', slot)?.open ?? false;
+  const cur = session.state?.record;
+  const openId = cur?.persisted && !cur.deleted ? cur.id : null;
+  const items = persist.history.map((h) => el('li', { class: `hist${h.id === openId ? ' is-current' : ''}` },
+    el('div', { class: 'hist-main' },
+      el('span', { class: 'hist-name' }, h.fileName || '（未命名檔案）', h.id === openId ? el('span', { class: 'tag tag--ok' }, '目前顯示') : null),
+      el('span', { class: 'hist-meta' },
+        el('span', { class: 'mono' }, `${taipeiStamp(new Date(h.uploadedAt))} 上傳`),
+        el('span', {}, `基準日 ${h.closingDate}`),
+        el('span', {}, `${h.customers} 家客戶`),
+        el('span', {}, `第 ${h.setNo} 組代號`),
+        el('span', {}, `貼回還原 ${h.decisions} 筆`))),
+    el('span', { class: 'hist-actions' },
+      el('button', { type: 'button', class: 'btn btn-ghost', 'data-open-record': h.id, disabled: h.id === openId }, '打開'),
+      el('button', { type: 'button', class: 'btn btn-quiet', 'data-delete-record': h.id }, '刪除'))));
+  fill(slot, el('details', { class: 'history-box', open: wasOpen },
+    el('summary', {}, el('span', {}, `歷史紀錄（${persist.history.length} 筆）`), el('span', { class: 'chev', 'aria-hidden': 'true' })),
+    el('ul', { class: 'hist-list' }, items)));
+}
+
+async function onOpenRecord(id) {
+  if (persist.mode !== 'idb') return;
+  const ok = await openRecord(id);
+  if (!ok) { toast('這筆紀錄已經刪除。', 'warn'); await refreshMeta(); return; }
+  restoreFoot = null;
+  renderAll();
+  await refreshMeta();
+  toast('已打開這筆紀錄');
+  $('#sec-upload').scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });
+}
+
+/** 刪除單筆紀錄（5-6、10-4） */
+async function onDeleteRecord(id) {
+  const h = persist.history.find((x) => x.id === id);
+  if (!h) return;
+  const n = h.decisions;
+  const ok = await confirmDialog('刪除這筆紀錄？', [
+    el('p', {}, `會刪除「${h.fileName}」（${taipeiStamp(new Date(h.uploadedAt))} 上傳）的檔案內容、報表、交接包${n ? `，以及掛在下面的 ${n} 筆貼回還原紀錄` : ''}。`, el('strong', {}, '刪除後無法復原。')),
+    el('p', {}, '不會影響其他紀錄，也不會改變客戶代號。'),
+  ], '刪除');
+  if (!ok) return;
+  try {
+    await persist.store.deleteUpload(id);
+  } catch {
+    toast('刪除沒有成功，請重新整理後再試一次。', 'bad');
+    return;
+  }
+  broadcast('deleted', id);
+  const cur = session.state?.record;
+  if (cur?.persisted && cur.id === id) {
+    // 刪的是開著的那一筆：改開剩下最新的一筆；都沒有了就回到上傳區
+    const latest = await persist.store.latestUploadId();
+    if (!latest || !(await openRecord(latest))) {
+      session.clear();
+      persist.decisions = [];
+      setOpenId(null);
+    }
+    restoreFoot = null;
+    renderAll();
+  }
+  await refreshMeta();
+  toast('已刪除這筆紀錄');
+}
+
+/** 重置代號（第七節、10-3） */
+async function onResetCodes() {
+  if (persist.mode !== 'idb') return;
+  const ok = await confirmDialog('重置客戶代號？', [
+    el('p', {}, '按下後，', el('strong', {}, '之後上傳的檔案'), '會換一套新的客戶代號。'),
+    el('p', {}, el('strong', {}, '不會刪除任何資料：'), '已保存的上傳紀錄、報表、交接包和貼回還原紀錄都還在。打開舊紀錄時仍用當時的代號，舊的 AI 回覆貼回去照樣能還原。'),
+    el('p', {}, el('strong', {}, '要注意：'), '新舊代號對不起來。之後請開一個新的 AI 對話，再貼新的交接包。'),
+  ], '重置代號');
+  if (!ok) return;
+  try {
+    await persist.store.resetCodes();
+  } catch {
+    toast('重置沒有成功，請重新整理後再試一次。', 'bad');
+    return;
+  }
+  broadcast('reset');
+  await refreshMeta();
+  toast(STORE_MESSAGES.resetDone);
 }
 
 function updateReplyCount() {
@@ -634,7 +951,10 @@ function renderTech() {
   const s = session.state;
   const m = s?.read?.meta;
   const csp = cspStatus();
-  const storage = storageCount();
+  const tc = persist.tableCounts;
+  const est = persist.estimate;
+  const kb = (n) => `${fmtInt(Math.round(n / 1024))} KB`;
+  const rec = s?.record;
   const items = [
     ['讀入總列數', m ? fmtInt(m.totalRecords ?? m.dataRows) : '—'],
     ['資料列', m ? fmtInt(m.dataRows) : '—'],
@@ -649,11 +969,17 @@ function renderTech() {
     ['對外連線次數', String(net.outbound), net.outbound ? 'bad' : 'ok'],
     ['被擋下的連線', String(net.blocked), net.blocked ? 'warn' : 'ok'],
     ['內容安全政策', csp.text, csp.on ? 'ok' : 'warn'],
-    ['本網站寫入瀏覽器儲存', `${storage} 次`, storage ? 'bad' : 'ok'],
-    ['這個網址已有的瀏覽器資料', existingStorageEntries() ? `${existingStorageEntries()} 筆（不是本網站寫的，可能來自瀏覽器擴充功能）` : '0 筆', existingStorageEntries() ? 'warn' : 'ok'],
+    ['儲存方式', persist.mode === 'idb' ? 'IndexedDB（這台電腦的這個瀏覽器，不加密）' : persist.mode === 'memory' ? '只放記憶體（這個瀏覽器不允許保存）' : '準備中', persist.mode === 'memory' ? 'warn' : null],
+    ['資料庫', persist.mode === 'idb' ? `${DB_NAME}（版本 ${DB_VERSION}）` : '—'],
+    ['各資料表筆數', tc ? Object.entries(tc).map(([k, v]) => `${k} ${v}`).join('、') : '—', null, 'wide'],
+    ['瀏覽器儲存用量', est ? (est.usage != null ? `已用 ${kb(est.usage)}／上限 ${kb(est.quota)}` : '讀不到') : '—'],
+    ['目前代號組', persist.summary ? `第 ${persist.summary.setNo} 組（已發 ${persist.summary.currentCodes} 個）` : '—'],
+    ['這個分頁開著的紀錄', rec?.persisted ? `${rec.id}${rec.deleted ? '（已在另一個分頁刪除）' : ''}` : rec ? '沒有保存' : '—', rec?.deleted ? 'warn' : null, 'wide'],
+    ['貼回還原紀錄回看不一致', `${persist.replayMismatch.length} 筆${persist.replayMismatch.length ? '（以存下的文字為準）' : ''}`, persist.replayMismatch.length ? 'warn' : 'ok'],
+    ['localStorage 已有資料', localStorageEntries() ? `${localStorageEntries()} 筆（本網站不寫 localStorage，可能來自瀏覽器擴充功能）` : '0 筆', localStorageEntries() ? 'warn' : 'ok'],
     ['統編檢查碼不符', s && !s.failed ? `${s.clean.stats.checksumFail} 家（只計數，不影響計算）` : '—'],
     ['未預期錯誤', m ? `${fmtInt(m.unexpected)} 次` : '—', m?.unexpected ? 'bad' : null],
-    ['代號數', s && !s.failed ? `${s.codes.size} 個（只在這個分頁的記憶體）` : '—'],
+    ['代號數', s && !s.failed ? `${s.codes.size} 個${rec?.persisted ? `（第 ${rec.setNo} 組，存在這筆紀錄的代號快照）` : '（只在這個分頁的記憶體）'}` : '—'],
     ['自我檢查比對', s?.check ? `${CHECK_GROUPS.map((g) => `${g.label} ${s.check.counts[g.id]}`).join('、')}、${PRICE_GROUP.label} ${s.check.counts.price} 個值` : '尚未產生交接包'],
     ['版本', APP_VERSION],
   ];
@@ -667,7 +993,21 @@ function renderTech() {
       ? el('div', { class: 'tech-rows' }, el('p', {}, `單據日期讀不出來的列（${s.clean.dateFailRows.length} 列）`),
         el('pre', {}, s.clean.dateFailRows.map((r) => `第 ${r.excelRow} 列：「${r.raw || '（空白）'}」`).join('\n')))
       : null,
-    el('p', { class: 'tech-note' }, '原始資料、整理後的資料與代號對照表只放在這個分頁的記憶體；不寫入 localStorage、sessionStorage、IndexedDB 或 Cookie。'));
+    el('p', { class: 'tech-note' }, persist.mode === 'memory'
+      ? '這次只放記憶體：原始資料、整理後的資料與代號對照表只在這個分頁，關閉就消失。'
+      : '原始檔案、代號表、交接包與貼回還原紀錄存在 IndexedDB（不加密）；sessionStorage 只存這個分頁開著的紀錄編號；不寫 localStorage、Cookie。資料不送出瀏覽器。'));
+}
+
+/** 技術檢查資訊要的非同步數字（展開時才讀） */
+async function refreshTechNumbers() {
+  if (persist.mode === 'idb') {
+    try { persist.tableCounts = await persist.store.tableCounts(); } catch { persist.tableCounts = null; }
+  }
+  try {
+    const e = await navigator.storage?.estimate?.();
+    persist.estimate = e ? { usage: e.usage, quota: e.quota } : { usage: null };
+  } catch { persist.estimate = { usage: null }; }
+  renderTech();
 }
 
 // ============================================================
@@ -718,7 +1058,12 @@ function renderAll() {
   renderReport();
   renderIssues();
   renderHandoff();
+  renderHandoffHistory();
   renderRestore(has ? s.restore : null);
+  renderDecisions();
+  renderNotices();
+  renderHistory();
+  renderSaved();
   renderSteps();
   renderTech();
 }
@@ -742,14 +1087,12 @@ function bind() {
   $('[data-closing]').addEventListener('change', (e) => {
     const v = e.target.value;
     if (!v) return;
-    session.setClosingDate(v);
-    renderAll();
+    changeClosingDate(v);
   });
   $('[data-closing-reset]').addEventListener('click', () => {
     const s = session.state;
     if (!s) return;
-    session.setClosingDate(s.clean.defaultClosingDate);
-    renderAll();
+    changeClosingDate(s.clean.defaultClosingDate);
   });
 
   $('[data-make-handoff]').addEventListener('click', () => {
@@ -761,17 +1104,31 @@ function bind() {
     }
     renderAll();
     $('#sec-handoff').scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });
+    const h = session.state.handoff;
+    saveToRecord((rec) => { rec.handoffs.push(storableHandoff(h)); });
   });
 
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-copy-handoff],[data-download-handoff],[data-copy-restore],[data-goto-cust]');
+    const t = e.target.closest('[data-copy-handoff],[data-download-handoff],[data-copy-restore],[data-goto-cust],[data-copy-old-handoff],[data-download-old-handoff],[data-copy-decision],[data-open-record],[data-delete-record],[data-dismiss-notice]');
     if (!t) return;
+    const copied = (ok) => toast(ok ? '已複製還原後文字' : '這個瀏覽器擋住了一鍵複製，請自己選取還原後的文字再複製', ok ? 'ok' : 'warn');
     if (t.matches('[data-copy-handoff]')) onCopyHandoff();
     else if (t.matches('[data-download-handoff]')) onDownloadHandoff();
     else if (t.matches('[data-copy-restore]')) {
       const r = session.state?.restore;
-      if (r) copyText(r.copyText).then((ok) => toast(ok ? '已複製還原後文字' : '這個瀏覽器擋住了一鍵複製，請自己選取還原後的文字再複製', ok ? 'ok' : 'warn'));
+      if (r) copyText(r.copyText).then(copied);
     } else if (t.matches('[data-goto-cust]')) gotoCustomer(t.dataset.gotoCust);
+    else if (t.matches('[data-copy-old-handoff]')) onOldHandoff(Number(t.dataset.copyOldHandoff), '複製');
+    else if (t.matches('[data-download-old-handoff]')) onOldHandoff(Number(t.dataset.downloadOldHandoff), '下載');
+    else if (t.matches('[data-copy-decision]')) {
+      const d = persist.decisions[Number(t.dataset.copyDecision)];
+      if (d) copyText(d.restoredText).then(copied);
+    } else if (t.matches('[data-open-record]')) onOpenRecord(t.dataset.openRecord);
+    else if (t.matches('[data-delete-record]')) onDeleteRecord(t.dataset.deleteRecord);
+    else if (t.matches('[data-dismiss-notice]')) {
+      persist.notices = persist.notices.filter((n) => n.id !== t.dataset.dismissNotice);
+      renderNotices();
+    }
   });
   document.addEventListener('keydown', (e) => {
     const t = e.target.closest?.('[data-goto-cust]');
@@ -780,25 +1137,78 @@ function bind() {
 
   const reply = $('[data-reply]');
   reply.addEventListener('input', updateReplyCount);
-  $('[data-restore]').addEventListener('click', () => {
-    const r = session.restore(reply.value);
-    renderRestore(r);
-    renderSteps();
-  });
+  $('[data-restore]').addEventListener('click', onRestore);
 
-  $('[data-clear]').addEventListener('click', async () => {
-    if (!session.state && !$('[data-reply]').value) { toast('目前沒有資料'); return; }
-    const ok = await confirmDialog('清除這次資料', '上傳的檔案、報表、交接包、代號對照表和還原結果都會從這個分頁清掉。清掉之後，之前的交接包代號就無法再還原。', '清除');
-    if (!ok) return;
-    session.clear();
-    reply.value = '';
-    updateReplyCount();
+  $('[data-reset-codes]').addEventListener('click', onResetCodes);
+  $('[data-saved-info]').addEventListener('click', () => toast(STORE_MESSAGES.storageNote));
+
+  $('[data-tech]').addEventListener('toggle', () => { renderTech(); if ($('[data-tech]').open) refreshTechNumbers(); });
+}
+
+/** 改基準日（5-5）：全部重算，代號不變，存進這筆紀錄 */
+function changeClosingDate(date) {
+  const s = session.state;
+  if (!s || s.failed || date === s.closingDate) return;
+  session.setClosingDate(date);
+  renderAll();
+  saveToRecord((rec) => { rec.closingDate = date; });
+}
+
+/** 另一個分頁的通知（第八節） */
+function listenOtherTabs() {
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      channel = new BroadcastChannel(CHANNEL_NAME);
+      channel.onmessage = (e) => {
+        const m = e.data || {};
+        if (m.type === 'deleted') {
+          const cur = session.state?.record;
+          if (cur?.persisted && cur.id === m.id) markRecordDeleted();
+        } else if (m.type === 'reset') {
+          addNotice(STORE_MESSAGES.resetElsewhere, 'warn');
+        }
+        refreshMeta();
+      };
+    } catch { channel = null; }
+  }
+  // 漏掉通知也沒關係：分頁回到前景時再讀一次資料庫，確認開著的紀錄還在
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible' || persist.mode !== 'idb') return;
+    const cur = session.state?.record;
+    if (cur?.persisted && !cur.deleted) {
+      try { if (!(await persist.store.hasUpload(cur.id))) markRecordDeleted(); } catch { /* 略過 */ }
+    }
+    refreshMeta();
+  });
+}
+
+/** 打開網頁（5-3）：新分頁開最新一筆；重新整理回到原本開著的那一筆 */
+async function startPersistence() {
+  const r = await openStore();
+  if (!r.ok) {
+    persist.mode = 'memory';
     renderAll();
-    window.scrollTo({ top: 0, behavior: reduceMotion() ? 'auto' : 'smooth' });
-    toast('已清除這次資料');
-  });
-
-  $('[data-tech]').addEventListener('toggle', renderTech);
+    return;
+  }
+  persist.mode = 'idb';
+  persist.store = r.store;
+  listenOtherTabs();
+  await refreshMeta();
+  if (session.state) { renderAll(); return; } // 資料庫還沒開好前就已經上傳了：不換掉畫面
+  const wanted = getOpenId();
+  let opened = false;
+  if (wanted) {
+    opened = await openRecord(wanted).catch(() => false);
+    if (!opened) setOpenId(null);
+  }
+  if (!opened) {
+    const latest = persist.history[0]?.id;
+    if (latest) {
+      opened = await openRecord(latest).catch(() => false);
+      if (opened && wanted) addNotice(STORE_MESSAGES.openedLatestInstead, 'warn');
+    }
+  }
+  renderAll();
 }
 
 function gotoCustomer(key) {
@@ -812,10 +1222,10 @@ function gotoCustomer(key) {
 
 export function boot() {
   document.documentElement.classList.add('is-ready');
-  watchStorage();
   watchNetwork();
   bind();
   renderAll();
   updateLive();
   setInterval(updateLive, 3000);
+  startPersistence();
 }
