@@ -25,7 +25,14 @@
   --bad: #c2311b; --bad-soft: #fbe6e1; --bad-line: #f1c2b8;
   --focus: #e0560a;
   --code-ink: #2c5a78;
-  --sev-low: #2c5a78; --sev-mid: var(--accent); --sev-high: var(--bad); /* 逾期長條：灰藍／橘／紅 */
+  /* v2.7 月結報表的圖（月結報表圖表改版規格 1-3）：圖形對底色 ≥ 3:1，文字 ≥ 4.5:1 */
+  --c-bad: var(--bad);          /* 壞：低於門檻、90 天以上、虧損 */
+  --c-warn: var(--accent);      /* 要注意：圖形用（橘） */
+  --c-warn-ink: var(--accent-ink); /* 要注意：文字用（橘，字夠深） */
+  --c-age1: #2c5a78;            /* 帳齡 1～30 天（灰藍） */
+  --c-age2: #a98200;            /* 帳齡 31～60 天（黃，上面不放字） */
+  --c-muted: #808b97;           /* 前期、非基準月 */
+  --c-base: #26323e;            /* 基準月、毛利率折線 */
   --row-hover: #f3f6f9;
   --row-hover-solid: #f3f6f9;
   --base-col: rgba(224, 86, 10, .05);

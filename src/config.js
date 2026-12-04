@@ -77,6 +77,15 @@ export const MARGIN_ALERT = {
 /** 逾期天數分級（計算規格 6-4）：1～30、31～60、61～90、90 天以上 */
 export const OVERDUE_BUCKETS = [30, 60, 90];
 
+// ---------------- 月結報表圖表（月結報表圖表改版規格 v2.7 1-5，預設，可改） ----------------
+
+/** 結論卡趨勢小線畫幾個月（基準月往前算，含基準月） */
+export const TREND_MONTHS = 6;
+/** 全公司逐月圖最多畫幾個月（最近的；完整數字看表格） */
+export const MONTHLY_CHART_MAX = 12;
+/** 虧損排行最多列幾筆 */
+export const LOSS_RANK_TOP = 10;
+
 /** 未稅金額與「數量×單價」差距超過幾元就提醒（計算規格 4-13） */
 export const AMOUNT_MISMATCH_TOLERANCE = 1;
 

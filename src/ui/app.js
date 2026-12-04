@@ -4,10 +4,11 @@
 // 所有使用者給的內容（CSV 文字、AI 回覆）一律用文字節點放進畫面。
 // ============================================================
 
-import { APP_VERSION, OVERDUE_BUCKETS } from '../config.js';
+import { APP_VERSION, OVERDUE_BUCKETS, MARGIN_ALERT } from '../config.js';
 import { RULES_NOTICE, SCOPE_LABEL, RESULT, UI_WORDS } from '../issueText.js';
 import { fmtMoney, fmtPct, fmtPoints, fmtPrice, fmtInt } from '../calc/util.js';
 import { bucketLabels } from '../calc/report.js';
+import { buildTrends, buildCompare, overdueAging, lossRanking, monthlyChartRows } from '../calc/charts.js';
 import { handoffFileName, taipeiStamp } from '../handoff/buildHandoff.js';
 import { selfCheck, greenMessage, conclusionMessage, coincidenceMessage, CHECK_GROUPS, PRICE_GROUP } from '../handoff/selfCheck.js';
 import { summaryText, RESTORE_MESSAGES } from '../restore/restore.js';
@@ -15,6 +16,7 @@ import { createSession, parseFile, isSavable, storableHandoff } from '../session
 import { openStore, DB_NAME, DB_VERSION } from '../store/db.js';
 import { saveUploadOrFallback, decisionData, replayDecision, STORE_MESSAGES } from '../store/persist.js';
 import { el, $, $$, fill, reduceMotion } from './dom.js';
+import { sparkline, monthlyCharts, dumbbell, monthShort } from './charts.js';
 import { monthTitle, monthTitleWith, recordTitle, dayLabel, timeLabel, middleEllipsis, previewText, groupHistory, currentLabel, DECISION_PREVIEW_MAX } from './historyView.js';
 
 const session = createSession();
@@ -182,17 +184,16 @@ function block(title, sub, body, attrs = {}) {
 }
 
 /**
- * 逾期帳款的顏色說明：顏色看這家客戶拖最久的那一筆，門檻取自 OVERDUE_BUCKETS（不寫死天數）。
+ * 逾期帳款的圖例（v2.7 3-4）：長條依帳齡分段，四色＝這筆錢逾期多久。分段取自 OVERDUE_BUCKETS（不寫死天數）。
  * 窄畫面不畫長條，只剩「天數變紅」，所以說明換成那一句。
  */
 function overdueKey() {
-  const [b1, b2] = OVERDUE_BUCKETS;
-  const sw = (sev, text) => el('span', { class: `od-key-item sev-${sev}` }, el('span', { class: 'od-sw', 'aria-hidden': 'true' }), text);
+  const b2 = OVERDUE_BUCKETS[1];
   return el('p', { class: 'od-key' },
     el('span', { class: 'od-key-bars' },
-      '長條越長＝未收越多（最多那家畫滿格）；顏色看拖最久的那一筆：',
-      sw('low', `灰藍＝${b1} 天內`), '、', sw('mid', `橘＝${b1 + 1}～${b2} 天`), '、', sw('high', `紅＝超過 ${b2} 天`)),
-    el('span', { class: 'od-key-days' }, `天數是紅色＝拖最久的那一筆超過 ${b2} 天`));
+      '長條越長＝未收越多（最多那家畫滿格）。顏色＝這筆錢逾期多久：',
+      bucketLabels().map((l, i) => el('span', { class: 'od-key-item' }, el('span', { class: `od-sw age-${i}`, 'aria-hidden': 'true' }), l))),
+    el('span', { class: 'od-key-days' }, `最長逾期是紅色＝超過 ${b2} 天`));
 }
 
 /** 逾期帳款的欄位標題：和每家客戶那一列同一套欄寬。只給眼睛看，讀螢幕軟體不唸（每列的內容本身有說明）。 */
@@ -203,6 +204,19 @@ function overdueCols() {
     el('span', { class: 'r' }, '最長逾期'),
     el('span', { class: 'r' }, el('span', { class: 'od-cols-l' }, '未收金額'), el('span', { class: 'od-cols-l' }, '（元，未稅）')),
     el('span', {}));
+}
+
+/** 「看數字表格」：圖下方收合的原表格（預設收合；手機上直接展開） */
+function fold(id, note, tableNode, open = false) {
+  return el('details', { class: 'tbl-fold', open },
+    el('summary', {}, '看數字表格'),
+    el('div', { id, class: 'tbl-fold-body' }, note ? el('p', { class: 'tbl-fold-note' }, note) : null, tableNode));
+}
+
+/** 'YYYY-MM-DD' 那個月最後一天的日（'30'、'31'…） */
+function lastDayOf(iso) {
+  const [y, m] = iso.split('-').map(Number);
+  return String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0');
 }
 
 function empty(text) {
@@ -482,23 +496,55 @@ function renderReportBody() {
   const codes = s.codes;
   const cust = (key) => s.clean.customers.get(key);
 
-  // ---------- KPI ----------
+  // ---------- 結論卡（v2.7 3-1：大數字＋趨勢小線＋對比文字） ----------
   const base = ov.base;
-  const prev = ov.prev;
-  const marginDelta = prev && prev.rows && base.rows && base.margin != null && prev.margin != null ? (base.margin - prev.margin) * 100 : null;
-  const kpi = (label, valueNode, unit, delta, deltaTone, noteText, i) => el('div', { class: `kpi${deltaTone ? ` kpi--${deltaTone}` : ''}`, style: { '--i': String(i) } },
+  const trends = buildTrends(s.clean, r);
+  const cmp = buildCompare(r);
+  const baseMo = monthShort(r.baseMonth);
+  const monthEnd = r.closingDate.slice(8) === lastDayOf(r.closingDate);
+  const spanYears = trends.months[0].slice(0, 4) !== r.baseMonth.slice(0, 4);
+  const tMonth = (p) => {
+    const lbl = spanYears ? `${p.month.slice(0, 4)} 年 ${monthShort(p.month)}` : monthShort(p.month);
+    return p.month === r.baseMonth && !monthEnd ? `${lbl}（到 ${r.closingDate.slice(5, 7)}/${r.closingDate.slice(8)}）` : lbl;
+  };
+  /** 趨勢的文字替代：「近 6 個月收入：6 月 3,812,000 元、…；8 月無交易。」 */
+  const trendText = (what, pick, fmt, missing, extra = '') => {
+    const pts = trends.points;
+    const shown = pts.filter((p) => pick(p) != null).map((p) => `${tMonth(p)} ${fmt(pick(p))}`);
+    const gaps = pts.filter((p) => pick(p) == null).map((p) => `${tMonth(p)}${missing(p)}`);
+    return `近 ${pts.length} 個月${what}${extra}：${shown.join('、') || '沒有可畫的月份'}${gaps.length ? `；${gaps.join('、')}` : ''}。`;
+  };
+  const marginGap = (p) => (p.marginNote === 'na' ? '不適用' : p.marginNote === 'negative' ? '收入為負（僅供參考，不畫）' : '無交易');
+  const kpiTrend = (pick, sr) => (trends.enough
+    ? el('div', { class: 'kpi-trend' }, sparkline(trends.points.map(pick)), el('span', { class: 'sr-only' }, sr))
+    : el('div', { class: 'kpi-trend kpi-trend--none' }, '資料不到 2 個月，沒有趨勢'));
+  const kpi = (label, valueNode, unit, trend, cmpNode, noteText, tone, i) => el('div', { class: `kpi${tone ? ` kpi--${tone}` : ''}`, style: { '--i': String(i) } },
     el('div', { class: 'kpi-label' }, label),
-    el('div', { class: 'kpi-value' }, valueNode, unit ? el('span', { class: 'unit' }, unit) : null),
-    delta ? el('div', { class: 'kpi-delta' }, delta) : null,
+    el('div', { class: 'kpi-main' }, el('div', { class: 'kpi-value' }, valueNode, unit ? el('span', { class: 'unit' }, unit) : null), trend),
+    cmpNode,
     noteText ? el('div', { class: 'kpi-note' }, noteText) : null);
+  const cmpLine = (text, tone) => el('div', { class: `kpi-cmp${tone ? ` tone-${tone}` : ''}` }, text);
+  const revCmp = { ok: () => `比上月 ${fmtPoints(cmp.revenue.value)}%`, prevNone: () => '上月無交易，無法比較', prevNotPositive: () => '上月收入不是正數，無法比較', baseNone: () => '本月無交易' }[cmp.revenue.kind]();
+  const marCmp = { ok: () => `比 ${cmp.compLabel}合併 ${fmtPoints(cmp.margin.value)} 點`, compNone: () => `前 ${r.compMonths.length} 個月沒有可比較的毛利率`, baseNone: () => '本月無法計算毛利率' }[cmp.margin.kind]();
+  const odCmp = cmp.overdue.customers
+    ? el('div', { class: 'kpi-cmp' }, `${cmp.overdue.customers} 家`, cmp.overdue.longCount ? [' · ', el('span', { class: 'tone-bad' }, `${cmp.overdue.longCount} 家超過 ${cmp.overdue.longDays} 天`)] : null)
+    : cmpLine('到基準日沒有逾期');
   const revNode = el('span', { class: 'num' });
   const odNode = el('span', { class: 'num' });
   const kpis = el('div', { class: 'kpis' },
-    kpi(`${r.baseMonth} 收入`, revNode, '元', prev && prev.rows ? `上月 ${fmtMoney(prev.revenue)} 元` : null, null, `成本 ${fmtMoney(base.cost)} 元 · 毛利 ${fmtMoney(base.profit)} 元`, 0),
+    kpi(`${r.baseMonth} 收入`, revNode, '元',
+      kpiTrend((p) => p.revenue, trendText('收入', (p) => p.revenue, (v) => `${fmtMoney(v)} 元`, () => '無交易')),
+      cmpLine(revCmp, cmp.revenue.tone), `成本 ${fmtMoney(base.cost)} 元 · 毛利 ${fmtMoney(base.profit)} 元`, null, 0),
     kpi(`${r.baseMonth} 毛利率`, el('span', { class: 'num' }, base.rows ? (fmtPct(base.margin) ?? '不適用') : '無交易'), null,
-      marginDelta == null ? null : `較上月 ${pointsTxt(marginDelta)}`, marginDelta == null ? null : marginDelta < 0 ? 'down' : 'up', `期間平均 ${fmtPct(ov.totalMargin) ?? '不適用'}${base.negative ? ' · 基準月收入為負，毛利率僅供參考' : ''}`, 1),
-    kpi('毛利異常客戶', el('span', { class: 'num' }, String(r.marginAlerts.length)), '家', null, r.marginAlerts.length ? 'warn' : null, base.rows ? `共 ${ov.customers} 家有交易` : `${r.baseMonth} 沒有任何交易，無法判斷`, 2),
-    kpi('逾期帳款', odNode, '元', null, r.overdue.length ? 'warn' : null, r.overdue.length ? `${r.overdue.length} 家客戶 · ${r.overdueLines} 筆明細` : '到基準日沒有逾期', 3));
+      kpiTrend((p) => p.margin, trendText('毛利率', (p) => p.margin, (v) => fmtPct(v), marginGap)),
+      cmpLine(marCmp, cmp.margin.tone), `期間平均 ${fmtPct(ov.totalMargin) ?? '不適用'}${base.negative ? ' · 基準月收入為負，毛利率僅供參考' : ''}`, null, 1),
+    kpi('毛利異常客戶', el('span', { class: 'num' }, String(r.marginAlerts.length)), '家',
+      kpiTrend((p) => p.alerts, trendText('毛利異常客戶', (p) => p.alerts, (v) => `${v} 家`, () => '無交易', '（每個月各自當基準月判斷）')),
+      cmpLine(base.rows ? `共 ${ov.customers} 家有交易` : `${r.baseMonth} 沒有任何交易，無法判斷`), null, r.marginAlerts.length ? 'warn' : null, 2),
+    kpi('逾期帳款', odNode, '元',
+      kpiTrend((p) => p.overdue, trendText('逾期帳款', (p) => p.overdue, (v) => `${fmtMoney(v)} 元`, () => '', '（依目前資料回推各月月底）')),
+      // 原本第二行的附註保留（規格 2-4 末段）；沒有逾期時對比文字已寫「到基準日沒有逾期」，不再重複
+      odCmp, r.overdue.length ? `${r.overdue.length} 家客戶 · ${r.overdueLines} 筆明細` : null, r.overdue.length ? 'warn' : null, 3));
   countUp(revNode, base.revenue, fmtMoney);
   countUp(odNode, r.overdueTotal, fmtMoney);
 
@@ -520,6 +566,25 @@ function renderReportBody() {
     el('th', { scope: 'row' }, '期間合計'),
     el('td', { class: 'r' }, money(ov.totalRevenue)), el('td', { class: 'r' }, money(ov.totalCost)),
     el('td', { class: 'r' }, money(ov.totalRevenue - ov.totalCost)), el('td', { class: 'r' }, pctCell(ov.totalMargin)));
+
+  // ---------- 逐月圖與啞鈴圖的文字替代（v2.7 3-2、3-3） ----------
+  const low = MARGIN_ALERT.lowMarginPct;
+  const narrow = window.matchMedia('(max-width: 767px)').matches; // 手機：不畫逐月圖、表格直接展開
+  const chartRows = monthlyChartRows(r);
+  const traded = chartRows.rows.filter((m) => m.rows);
+  const top = traded.reduce((m, x) => (!m || x.revenue > m.revenue ? x : m), null);
+  const revPhrase = cmp.revenue.kind === 'ok'
+    ? (Math.abs(cmp.revenue.value) < 0.05 ? '和上月持平' : `比上月${cmp.revenue.value < 0 ? '少' : '多'} ${fmtPoints(Math.abs(cmp.revenue.value)).replace('+', '')}%`)
+    : revCmp;
+  const revLabel = base.rows
+    ? `每月收入，基準月 ${baseMo} ${fmtMoney(base.revenue)} 元，${revPhrase}${top ? `，期間最高 ${monthShort(top.month)} ${fmtMoney(top.revenue)} 元` : ''}。`
+    : `每月收入，基準月 ${baseMo}無交易${top ? `，期間最高 ${monthShort(top.month)} ${fmtMoney(top.revenue)} 元` : ''}。`;
+  const lowMonths = chartRows.rows.filter((m) => m.rows && m.margin != null && !m.negative && m.margin * 100 < low).map((m) => monthShort(m.month));
+  const marLabel = `每月毛利率，基準月 ${baseMo} ${!base.rows ? '無交易' : base.margin == null ? '不適用' : `${fmtPct(base.margin)}${base.negative ? '（收入為負，僅供參考）' : ''}`}，低於 ${low}% 的月份：${lowMonths.join('、') || '無'}。`;
+  const a0 = r.marginAlerts[0];
+  const alertSummary = !a0 ? '' : a0.ruleA
+    ? `毛利異常客戶 ${r.marginAlerts.length} 家。掉最多的是 ${codes.get(a0.key)} ${cust(a0.key).displayName}，從 ${fmtPct(a0.compMargin)} 掉到 ${fmtPct(a0.baseMargin)}，少 ${fmtPoints(Math.abs(a0.change)).replace('+', '')} 點。`
+    : `毛利異常客戶 ${r.marginAlerts.length} 家，都是本月低於 ${low}%。最低的是 ${codes.get(a0.key)} ${cust(a0.key).displayName}，本月 ${fmtPct(a0.baseMargin)}。`;
 
   // ---------- 毛利異常 ----------
   const alertRows = r.marginAlerts.map((a) => {
@@ -545,20 +610,28 @@ function renderReportBody() {
   // ---------- 逾期 ----------
   const labels = bucketLabels();
   const maxAmt = Math.max(1, ...r.overdue.map((g) => g.amount));
+  const aging = overdueAging(r);
   const overdueList = el('ul', { class: 'overdue' }, r.overdue.map((g, i) => {
     const sev = g.maxDays > OVERDUE_BUCKETS[1] ? 'high' : g.maxDays > OVERDUE_BUCKETS[0] ? 'mid' : 'low';
+    const ag = aging.get(g.key);
+    // 長條依帳齡分段（v2.7 3-4）：每段寬度＝該段金額占這家小計的比例；沒有金額的段不畫
+    const segs = ag.amounts.map((amt, bi) => (amt > 0 ? el('span', { class: `seg age-${bi}`, style: { '--s': `${(amt / g.amount) * 100}%` } }) : null));
+    const parts = ag.amounts.map((amt, bi) => (amt > 0 ? `${labels[bi]} ${fmtMoney(amt)} 元` : null)).filter(Boolean);
     return el('li', { class: `od sev-${sev}`, style: { '--i': String(i) } },
       el('details', {},
         el('summary', {},
           el('span', { class: 'od-who' }, custLabel(g.name, codes.get(g.key))),
-          el('span', { class: 'od-bar', 'aria-hidden': 'true' }, el('span', { class: 'bar-fill', style: { '--w': `${Math.max(4, (g.amount / maxAmt) * 100)}%` } })),
+          el('span', { class: 'od-bar', 'aria-hidden': 'true' }, el('span', { class: 'bar-fill', style: { '--w': `${Math.max(4, (g.amount / maxAmt) * 100)}%` } }, segs)),
           el('span', { class: 'od-days num', title: '最長逾期天數' }, `${g.maxDays} 天`),
           el('span', { class: 'od-amt num' }, fmtMoney(g.amount)),
-          el('span', { class: 'chev', 'aria-hidden': 'true' })),
+          el('span', { class: 'chev', 'aria-hidden': 'true' }),
+          el('span', { class: 'sr-only' }, `。未收 ${fmtMoney(g.amount)} 元，其中 ${parts.join('、')}。`),
+          el('span', { class: 'od-tip', 'aria-hidden': 'true' }, labels.map((l, bi) => el('span', { class: `od-tip-row${ag.counts[bi] ? '' : ' is-zero'}` },
+            el('span', { class: `od-sw age-${bi}` }), `${l}：${ag.counts[bi]} 筆，${fmtMoney(ag.amounts[bi])} 元`)))),
         el('div', { class: 'od-detail' },
           el('div', { class: 'od-facts' },
             el('span', {}, `${g.lines} 筆明細 · ${g.orders.length} 張訂單`),
-            el('span', { class: 'buckets' }, labels.map((l, bi) => el('span', { class: `bucket${g.buckets[bi] ? ' has' : ''}`, title: `逾期 ${l}的明細有 ${g.buckets[bi]} 筆` }, el('b', {}, String(g.buckets[bi])), ` 筆 · ${l}`)))),
+            el('span', { class: 'buckets' }, labels.map((l, bi) => el('span', { class: `bucket${g.buckets[bi] ? ' has' : ''}`, title: `逾期 ${l}的明細有 ${g.buckets[bi]} 筆，${fmtMoney(ag.amounts[bi])} 元` }, el('b', {}, String(g.buckets[bi])), ` 筆 · ${l} · ${fmtMoney(ag.amounts[bi])} 元`)))),
           el('dl', { class: 'contact' },
             el('div', {}, el('dt', {}, '聯絡人'), el('dd', {}, g.contact.contact || '（空白）')),
             el('div', {}, el('dt', {}, '電話'), el('dd', { class: 'mono' }, g.contact.phone || '（空白）')),
@@ -572,8 +645,22 @@ function renderReportBody() {
               el('td', { class: 'r' }, money(l.amount)), el('td', { class: 'r num' }, String(l.days))))), { class: 'tbl--compact' }))));
   }));
 
-  // ---------- 低於成本 ----------
-  const belowBlocks = r.belowCost.map((o) => el('div', { class: 'order' },
+  // ---------- 低於成本：虧損排行（v2.7 3-5）＋依訂單分組的明細 ----------
+  const rank = lossRanking(r);
+  const orderIdx = new Map(r.belowCost.map((o, i) => [o.orderNo, i]));
+  const firstLoss = rank.rows[0]?.loss || 1;
+  const lossRank = r.belowCost.length ? el('div', { class: 'loss' },
+    rank.rows.length ? el('ol', { class: 'loss-rank' }, rank.rows.map((l, i) => el('li', {},
+      el('button', { type: 'button', class: 'loss-row', 'data-goto-order': String(orderIdx.get(l.orderKey)),
+        'aria-label': `第 ${i + 1} 名，訂單 ${l.orderKey}，${l.custName} · ${l.itemName ?? ''}${l.priceBackfilled ? '（回推單價）' : ''}，虧 ${fmtMoney(l.loss)} 元。看下方明細` },
+      el('span', { class: 'lr-rank num' }, String(i + 1)),
+      el('span', { class: 'lr-no mono' }, l.orderKey),
+      el('span', { class: 'lr-what' }, el('span', { class: 'lr-cust' }, l.custName), ' · ', l.itemName ?? '', l.priceBackfilled ? el('span', { class: 'tag tag--muted' }, '回推') : null),
+      el('span', { class: 'lr-bar', 'aria-hidden': 'true' }, el('span', { class: 'lr-fill', style: { '--w': `${(l.loss / firstLoss) * 100}%` } })),
+      el('span', { class: 'lr-amt num' }, `虧 ${fmtMoney(l.loss)} 元`))))) : null,
+    rank.more ? el('p', { class: 'loss-more' }, `還有 ${rank.more} 筆，請看下方明細。`) : null,
+    rank.noLoss ? el('p', { class: 'loss-more' }, `另有 ${rank.noLoss} 筆單價低於成本，但照未稅金額算沒有虧損（金額和單價對不起來），請看下方明細。`) : null) : null;
+  const belowBlocks = r.belowCost.map((o, oi) => el('div', { class: 'order', 'data-order-idx': String(oi) },
     el('div', { class: 'order-head' },
       el('span', { class: 'mono order-no' }, o.orderNo),
       el('span', { class: 'order-cust' }, o.custName, el('span', { class: 'code' }, codes.get(o.custKey))),
@@ -589,16 +676,29 @@ function renderReportBody() {
 
   fill(slot,
     kpis, scope,
-    block('全公司逐月概況', '收入＝Σ未稅金額；成本＝Σ數量×單位成本', table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot })),
-    block('毛利異常客戶', `基準月比前 ${r.compMonths.length} 個月合併低 5 個百分點以上，或基準月低於 10%`,
+    block('全公司逐月概況', `上圖是每月收入（萬元），深色是基準月；下圖是每月毛利率，虛線是 ${low}% 偏低門檻。點＝百分點。`, [
+      monthlyCharts(chartRows.rows, { baseMonth: r.baseMonth, describedBy: 'tbl-company', revenueLabel: revLabel, marginLabel: marLabel }),
+      chartRows.clipped ? el('p', { class: 'chart-note' }, `只畫最近 ${chartRows.rows.length} 個月，完整數字請看表格。`) : null,
+      fold('tbl-company', '收入＝Σ未稅金額；成本＝Σ數量×單位成本',
+        table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot }), narrow)]),
+    block('毛利異常客戶', r.marginAlerts.length
+      ? `灰點是 ${cmp.compLabel}合併的毛利率，右點是 ${baseMo}。右點紅色＝低於 ${low}%；橘色＝比前期掉 ${MARGIN_ALERT.dropPoints} 點以上。`
+      : `基準月比前 ${r.compMonths.length} 個月合併低 ${MARGIN_ALERT.dropPoints} 個百分點以上，或基準月低於 ${low}%`,
       r.marginAlerts.length
-        ? table(['客戶', { text: `${r.baseMonth} 收入`, class: 'r' }, { text: `${r.baseMonth} 毛利率`, class: 'r' }, { text: `${r.compMonths[0]}～${r.compMonths.at(-1)} 毛利率`, class: 'r' }, { text: '變化', class: 'r' }, '符合條件'], alertRows)
+        ? [dumbbell(r.marginAlerts, {
+          compLabel: cmp.compLabel, baseLabel: baseMo, describedBy: 'tbl-alerts', summary: alertSummary,
+          nameNode: (a) => { const c = cust(a.key); return custLabel(c.displayName, codes.get(a.key), c.otherNames); },
+          nameText: (a) => `${codes.get(a.key)} ${cust(a.key).displayName}`,
+        }),
+        fold('tbl-alerts', `基準月比前 ${r.compMonths.length} 個月合併低 ${MARGIN_ALERT.dropPoints} 個百分點以上，或基準月低於 ${low}%`,
+          table(['客戶', { text: `${r.baseMonth} 收入`, class: 'r' }, { text: `${r.baseMonth} 毛利率`, class: 'r' }, { text: `${r.compMonths[0]}～${r.compMonths.at(-1)} 毛利率`, class: 'r' }, { text: '變化', class: 'r' }, '符合條件'], alertRows))]
         : empty(base.rows ? '這個基準月沒有毛利異常的客戶。' : `基準月 ${r.baseMonth} 沒有任何交易，所以無法判斷毛利異常（不是每家都正常）。可以把基準日改到有交易的月份再看。`)),
     block('各客戶逐月毛利率', '每格下方的小字是和前一個月比的變化（個百分點）',
       table(['客戶', { text: '期間收入', class: 'r' }, ...r.months.map((m) => ({ text: m, class: `r${m === r.baseMonth ? ' is-base' : ''}` }))], matrixRows, { class: 'tbl--matrix', wrapClass: 'scroll-x' })),
     // 逾期帳款與低於成本明細各佔整列寬：低於成本的表有 8 欄，半寬放不下（桌面也要完整顯示，不用左右滑）
     block('逾期帳款', `到基準日仍未收款，且到期日早於 ${r.closingDate}`, r.overdue.length ? [overdueKey(), overdueCols(), overdueList, el('p', { class: 'block-total' }, '合計 ', money(r.overdueTotal), ' 元')] : empty('到基準日沒有逾期帳款。')),
-    block('低於成本明細', '單價（或回推單價）低於單位成本的明細，依訂單分組', r.belowCost.length ? el('div', { class: 'orders' }, belowBlocks) : empty('期間內沒有低於成本的明細。')));
+    block('低於成本明細', r.belowCost.length ? '上面依虧多少排名，長條越長虧越多；下面是依訂單分組的明細。虧損＝數量 × 單位成本 − 未稅金額。' : '單價（或回推單價）低於單位成本的明細，依訂單分組',
+      r.belowCost.length ? [lossRank, el('div', { class: 'orders' }, belowBlocks)] : empty('期間內沒有低於成本的明細。')));
 }
 
 // ============================================================
@@ -1426,7 +1526,7 @@ function bind() {
   });
 
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-copy-handoff],[data-download-handoff],[data-copy-restore],[data-goto-cust],[data-copy-old-handoff],[data-download-old-handoff],[data-copy-decision],[data-dismiss-notice],[data-reset-codes],[data-back-latest]');
+    const t = e.target.closest('[data-copy-handoff],[data-download-handoff],[data-copy-restore],[data-goto-cust],[data-goto-order],[data-copy-old-handoff],[data-download-old-handoff],[data-copy-decision],[data-dismiss-notice],[data-reset-codes],[data-back-latest]');
     if (!t) return;
     const copied = (ok) => toast(ok ? '已複製還原後文字' : '這個瀏覽器擋住了一鍵複製，請自己選取還原後的文字再複製', ok ? 'ok' : 'warn');
     if (t.matches('[data-copy-handoff]')) onCopyHandoff();
@@ -1435,6 +1535,7 @@ function bind() {
       const r = session.state?.restore;
       if (r) copyText(r.copyText).then(copied);
     } else if (t.matches('[data-goto-cust]')) gotoCustomer(t.dataset.gotoCust);
+    else if (t.matches('[data-goto-order]')) gotoOrder(t.dataset.gotoOrder);
     else if (t.matches('[data-copy-old-handoff]')) onOldHandoff(Number(t.dataset.copyOldHandoff), '複製');
     else if (t.matches('[data-download-old-handoff]')) onOldHandoff(Number(t.dataset.downloadOldHandoff), '下載');
     else if (t.matches('[data-copy-decision]')) {
@@ -1568,6 +1669,16 @@ async function startPersistence() {
     }
   }
   renderAll();
+}
+
+/** 虧損排行點一列：捲到下方明細的那張訂單並短暫標亮 */
+function gotoOrder(idx) {
+  const box = document.querySelector(`[data-order-idx="${CSS.escape(idx)}"]`);
+  if (!box) return;
+  box.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'center' });
+  box.classList.remove('is-flash');
+  void box.offsetWidth;
+  box.classList.add('is-flash');
 }
 
 function gotoCustomer(key) {
