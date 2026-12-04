@@ -10,7 +10,7 @@
 import { MARGIN_ALERT, LATE_TREND_MONTHS, LATE_TREND_MIN_DAYS } from '../config.js';
 import { roundHalfAway, fmtMoney, fmtInt, fmtPct, fmtPoints } from '../calc/util.js';
 import { monthsLabel } from '../calc/charts.js';
-import { marginBridge, priceSpread, churnAndLate, customerQuadrants, salesReps, NO_REP } from '../calc/insights.js';
+import { marginBridge, priceSpread, churnAndLate, customerQuadrants, salesReps, quadAxis, NO_REP } from '../calc/insights.js';
 import { el, fill } from './dom.js';
 import { svg, monthShort } from './charts.js';
 
@@ -105,6 +105,7 @@ const custNode = (ctx, key) => { const c = ctx.cust(key); return ctx.custLabel(c
 function drawBridge(b, ctx, n) {
   const comp = monthsLabel(b.compMonths);
   const baseM = monthShort(b.baseMonth);
+  if (!b.ok && b.reason === 'bothNone') return note(`前期和本月都沒有可計算的毛利率，無法拆解。可以把基準日往後調，讓前 ${b.compMonths.length} 個月和本月都有交易。`, 'is-none');
   if (!b.ok && b.reason === 'compNone') return note(`前 ${b.compMonths.length} 個月沒有可比較的毛利率，無法拆解。可以把基準日往後調，讓前期有交易。`, 'is-none');
   if (!b.ok && b.reason === 'baseNone') return note('本月沒有可計算的毛利率，無法拆解。', 'is-none');
 
@@ -160,7 +161,8 @@ function drawBridge(b, ctx, n) {
     chart.append(
       svg('line', { class: 'wf-link', x1: r2(cx(i - 1) + bw / 2), x2: r2(cx(i) - bw / 2), y1: y(from), y2: y(from), 'aria-hidden': 'true' }),
       svg('rect', { class: `wf-bar ${up ? 'wf-up' : 'wf-down'}`, x: r2(cx(i) - bw / 2), y: y(top), width: bw, height: Math.max(1.5, r2(y(bot) - y(top))), rx: 2 }),
-      svg('text', { class: `wf-val ${up ? 'is-up' : 'is-down'}`, x: cx(i), y: up ? y(top) - 8 : y(bot) + 16, 'text-anchor': 'middle' }, pts(v)),
+      svg('text', { class: `wf-val${roundHalfAway(v, 1) > 0 ? ' is-up' : roundHalfAway(v, 1) < 0 ? ' is-down' : ''}`, // 顏色看顯示值，「0.0 點」不上色
+         x: cx(i), y: up ? y(top) - 8 : y(bot) + 16, 'text-anchor': 'middle' }, pts(v)),
       svg('text', { class: 'wf-name', x: cx(i), y: T + PH + 24, 'text-anchor': 'middle' }, segName[k]),
     );
   });
@@ -214,10 +216,19 @@ function drawBridge(b, ctx, n) {
 // ============================================================
 function drawPrice(p, ctx, n) {
   const span = monthsLabel(p.months);
+  // 小修 #18：圖下最多列 5 個，超過寫「…等 N 個，請看數字表格」；表格照列並標「單位不一致」
+  const MIXED_MAX = 5;
+  const mixedText = (x) => `品號 ${x.itemNo}（${x.units.join('、')}）`;
   const mixed = p.mixedUnits.length
-    ? note(`單位不一致，沒有比價：${p.mixedUnits.map((x) => `品號 ${x.itemNo}（${x.units.join('、')}）`).join('、')}`)
+    ? note(`單位不一致，沒有比價：${p.mixedUnits.slice(0, MIXED_MAX).map(mixedText).join('、')}${p.mixedUnits.length > MIXED_MAX ? `…等 ${p.mixedUnits.length} 個，請看數字表格` : ''}`)
     : null;
-  if (!p.compared.length) return [note('近 3 個月沒有同一個品號賣給 2 家以上客戶，沒有可以比價的品項。', 'is-none'), mixed];
+  const mixedRows = p.mixedUnits.map((x) => el('tr', {},
+    el('td', { class: 'mono' }, x.itemNo), el('td', {}, x.itemName ?? ''), el('td', {}, x.units.join('、')),
+    el('td', { class: 'r num' }, String(x.customers)), el('td', { class: 'r' }, '—'), el('td', { class: 'r' }, '—'), el('td', { class: 'r' }, '—'),
+    el('td', {}, el('span', { class: 'tag tag--muted' }, '單位不一致'))));
+  const mixedTable = () => ctx.table(['品號', '品名', '單位', { text: '客戶數', class: 'r' }, { text: '最低價（客戶）', class: 'r' }, { text: '最高價（客戶）', class: 'r' }, { text: '價差', class: 'r' }, '標出'],
+    mixedRows, { caption: '單位不一致、沒有比價的品號' });
+  if (!p.compared.length) return [note('近 3 個月沒有同一個品號賣給 2 家以上客戶，沒有可以比價的品項。', 'is-none'), mixed, mixedRows.length ? ctx.fold(`ins-tbl-${n}`, null, mixedTable()) : null];
 
   const gapPct = Math.round(p.alert * 100);
   const maxRatio = Math.max(...p.shown.map((x) => x.max.avg / x.min.avg));
@@ -256,7 +267,7 @@ function drawPrice(p, ctx, n) {
   return [
     how('每一排是一個品號，每一點是一家客戶的平均售價；越往右賣越貴。紅點是賣得最便宜的那家。'),
     unitNote(`期間：${span}（近 3 個月）。平均售價＝未稅金額合計 ÷ 數量合計；退貨與折讓不算。橫軸＝該客戶售價是最便宜那家的幾倍。`),
-    legend([['lg-dot lg-dot--age1', '一家客戶'], ['lg-dot lg-dot--bad', `最便宜那家（價差 ≥ ${gapPct}% 的品號）`]]),
+    legend([['lg-dot lg-dot--cool', '一家客戶'], ['lg-dot lg-dot--bad', `最便宜那家（價差 ≥ ${gapPct}% 的品號）`]]),
     el('div', { class: 'ps' }, el('div', { class: 'ps-head' }, el('span', {}), el('span', { class: 'ps-plot' }, axis), el('span', {})), el('div', { class: 'ps-rows' }, rows)),
     p.moreFlagged ? note(`還有 ${p.moreFlagged} 個品號價差超過 ${gapPct}%，請看數字表格。`) : null,
     mixed,
@@ -268,7 +279,7 @@ function drawPrice(p, ctx, n) {
           el('td', { class: 'r num' }, String(it.custs.length)),
           el('td', { class: 'r' }, el('span', { class: 'num' }, price(it.min.avg)), el('span', { class: 'cell-sub' }, custText(ctx, it.min.custKey))),
           el('td', { class: 'r' }, el('span', { class: 'num' }, price(it.max.avg)), el('span', { class: 'cell-sub' }, custText(ctx, it.max.custKey))),
-          el('td', { class: 'r num' }, fmtPct(it.gap)), el('td', {}, it.flagged ? el('span', { class: 'tag tag--bad' }, `≥ ${gapPct}%`) : '—'))), { caption: '同品項賣價差' }),
+          el('td', { class: 'r num' }, fmtPct(it.gap)), el('td', {}, it.flagged ? el('span', { class: 'tag tag--bad' }, `≥ ${gapPct}%`) : '—'))).concat(mixedRows), { caption: '同品項賣價差' }),
       el('p', { class: 'tbl-fold-note' }, '每家客戶的平均實收單價與數量'),
       ctx.table(['品號', '客戶', { text: '平均實收單價', class: 'r' }, { text: '數量', class: 'r' }, { text: '未稅金額', class: 'r' }], detail, { caption: '每家客戶的平均實收單價' }),
     ]),
@@ -339,7 +350,7 @@ function drawChurnLate(x, ctx, n) {
         el('span', { class: 'tone-bad' }, `最近：${lateText(c.last.avg)}`),
         el('span', {}, `比 ${c.monthsApart} 個月前晚 ${days(c.diff)} 天`)), c.key))
       : note('沒有客戶越付越晚。', 'is-none'),
-    f.length && L.others ? note(`其他 ${L.others} 家沒有越付越晚。`) : null,
+    f.length && L.others ? note(`其他 ${L.others} 家有到期帳的客戶沒有越付越晚。`) : null,
     f.length ? todo('這幾家付款越來越慢，請在下次出貨前先確認收款狀況。') : null,
   ];
 
@@ -365,7 +376,12 @@ function drawChurnLate(x, ctx, n) {
 // ============================================================
 const Q_NAME = { TR: '大又賺錢的主力客戶', BR: '量大但不賺錢', TL: '量小但賺錢', BL: '量小又不賺錢' };
 const Q_TODO = { TR: '維持關係，優先保住', BR: '檢討報價或折扣，重談價格', TL: '可以多推，看能不能加大訂單', BL: '檢討是否值得繼續花服務成本' };
-const tickMoney = (v) => (v >= 10000 ? `${fmtInt(v / 10000)} 萬` : `${fmtInt(v)} 元`);
+// 刻度金額：1 萬以上寫「N 萬」（不是整萬時留 1 位小數，例如 1.2 萬），以下照寫金額（小修 #23）
+const tickMoney = (v) => {
+  if (v < 10000) return `${fmtInt(v)} 元`;
+  const w = roundHalfAway(v / 10000, 1);
+  return `${Number.isInteger(w) ? fmtInt(w) : w.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} 萬`;
+};
 
 function drawQuadrants(q, ctx, n) {
   const excludedNote = q.excluded.length
@@ -383,9 +399,8 @@ function drawQuadrants(q, ctx, n) {
   const W = 720; const H = 380; const L = 58; const R = 24; const T = 26; const B = 46;
   const PW = W - L - R; const PH = H - T - B;
   const revs = q.plotted.map((c) => c.revenue);
-  let lo = Math.floor(Math.log10(Math.min(...revs)));
-  let hi = Math.ceil(Math.log10(Math.max(...revs)));
-  if (hi <= lo) hi = lo + 1;
+  const axis = quadAxis(Math.min(...revs), Math.max(...revs));
+  const { lo, hi } = axis;
   const xs = (v) => r2(L + ((Math.log10(v) - lo) / (hi - lo)) * PW);
   const FLOOR = -50;
   const ms = q.plotted.map((c) => c.margin * 100);
@@ -406,10 +421,10 @@ function drawQuadrants(q, ctx, n) {
     svg('text', { class: 'axis-unit', x: 4, y: 14, 'aria-hidden': 'true' }, '毛利率 %'),
     svg('text', { class: 'axis-unit', x: W - R, y: H - 6, 'text-anchor': 'end', 'aria-hidden': 'true' }, '近 3 個月收入（對數刻度）'),
   );
-  for (let k = lo; k <= hi; k += 1) {
-    const x = xs(10 ** k);
+  for (const v of axis.ticks) {
+    const x = xs(v);
     chart.append(svg('line', { class: 'qd-grid', x1: x, x2: x, y1: T, y2: T + PH, 'aria-hidden': 'true' }),
-      svg('text', { class: 'axis-tick', x, y: T + PH + 16, 'text-anchor': 'middle', 'aria-hidden': 'true' }, tickMoney(10 ** k)));
+      svg('text', { class: 'axis-tick', x, y: T + PH + 16, 'text-anchor': 'middle', 'aria-hidden': 'true' }, tickMoney(v)));
   }
   const yTicks = [...new Set([0, roundHalfAway(mlo + pad, 0), roundHalfAway(mhi - pad, 0)])].filter((v) => v >= mlo && v <= mhi);
   for (const v of yTicks) chart.append(svg('text', { class: 'axis-tick', x: L - 8, y: ys(v) + 4, 'text-anchor': 'end', 'aria-hidden': 'true' }, `${v}%`));
@@ -437,9 +452,9 @@ function drawQuadrants(q, ctx, n) {
     }, clip ? el('span', { class: 'qd-clip', 'aria-hidden': 'true' }, `▼ ${fmtPct(c.margin)}`) : null, el('span', { class: 'qd-tip', 'aria-hidden': 'true' }, tip));
   });
   return [
-    how('越右邊收入越多、越上面越賺錢；圓越大，逾期沒收的錢越多。直線是收入的中位數，橫線是全公司毛利率。橫軸往右一大格，收入多 10 倍。'),
+    how(`越右邊收入越多、越上面越賺錢；圓越大，逾期沒收的錢越多。直線是收入的中位數，橫線是全公司毛利率。${axis.kind === 'decade' ? '橫軸越往右收入越多，每一大格是 10 倍。' : '橫軸越往右收入越多，用對數刻度：同樣的距離代表同樣的倍數。'}`),
     unitNote(`期間：${monthsLabel(q.months)}（近 3 個月）。收入單位元；毛利率 %；低於 −50% 的點畫在底邊加 ▼。按圓點看這家客戶的逐月毛利率。`),
-    legend([['lg-dot lg-dot--warn', '有逾期（越大越多）'], ['lg-dot lg-dot--age1-hollow', '沒有逾期']]),
+    legend([['lg-dot lg-dot--warn', '有逾期（越大越多）'], ['lg-dot lg-dot--cool-hollow', '沒有逾期']]),
     el('div', { class: 'qd' }, chart, el('div', { class: 'qd-pts' }, points)),
     q.bigLoss.length ? el('div', { class: 'ins-drivers-wrap' },
       el('p', { class: 'ins-sub-h is-main' }, `${Q_NAME.BR}（${q.bigLoss.length} 家，依收入）`),
@@ -479,7 +494,7 @@ function drawReps(s, ctx, n) {
           el('span', { class: 'rep-bar' }, el('span', { class: `rep-fill${isLow ? ' is-low' : ''}`, style: { '--s': m == null ? '0%' : pct(m, maxM) } }),
             el('span', { class: 'rep-line', style: { '--s': pct(low, maxM) } })),
           el('span', { class: 'rep-val' }, el('span', { class: isLow ? 'tone-bad' : '' }, m == null ? '不適用' : fmtPct(x.margin)),
-            el('span', { class: `rep-chg${x.change != null && x.change <= -MARGIN_ALERT.dropPoints + 1e-9 ? ' tone-bad' : ''}` }, x.change == null ? '比前期 —' : `比前期 ${pts(x.change)}`))),
+            el('span', { class: `rep-chg${x.change != null && roundHalfAway(x.change, 1) <= -MARGIN_ALERT.dropPoints ? ' tone-bad' : ''}` }, x.change == null ? '比前期 —' : `比前期 ${pts(x.change)}`))),
         el('span', { class: 'rep-col' }, el('span', { class: 'rep-bar' }, el('span', { class: 'rep-fill is-ink', style: { '--s': pct(x.below, maxBelow) } })), el('span', { class: 'rep-val' }, `${x.below} 筆`)),
         el('span', { class: 'rep-col' }, el('span', { class: 'rep-bar' }, el('span', { class: 'rep-fill is-warn', style: { '--s': pct(x.overdue, maxOd) } })), el('span', { class: 'rep-val' }, `${fmtMoney(x.overdue)} 元`)));
     }));

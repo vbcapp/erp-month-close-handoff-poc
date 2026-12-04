@@ -41,7 +41,7 @@ export function periods(clean, report) {
 // ------------------------------------------------------------
 /**
  * 把前期→本月的全公司毛利率變化拆成客戶組合、降價、進貨變貴三段（3-2）。
- * ok:false 時 reason：'compNone' 前期沒有交易或收入 ≤ 0、'baseNone' 本月沒有交易或收入 ≤ 0、'mixNegative' R′ ≤ 0。
+ * ok:false 時 reason：'bothNone' 前期與本月都算不出來（小修 #17）、'compNone' 前期沒有交易或收入 ≤ 0、'baseNone' 本月沒有交易或收入 ≤ 0、'mixNegative' R′ ≤ 0。
  */
 export function marginBridge(clean, report, top = INSIGHT_TOP_DRIVERS) {
   const { base, prev } = periods(clean, report);
@@ -50,8 +50,11 @@ export function marginBridge(clean, report, top = INSIGHT_TOP_DRIVERS) {
   const RB = sum(base, (r) => r.revenue);
   const CB = sum(base, (r) => r.cost);
   const head = { compMonths: report.compMonths, baseMonth: report.baseMonth, RP, CP, RB, CB };
-  if (!prev.length || RP <= 0) return { ...head, ok: false, reason: 'compNone' };
-  if (!base.length || RB <= 0) return { ...head, ok: false, reason: 'baseNone' };
+  const compBad = !prev.length || RP <= 0;
+  const baseBad = !base.length || RB <= 0;
+  if (compBad && baseBad) return { ...head, ok: false, reason: 'bothNone' };
+  if (compBad) return { ...head, ok: false, reason: 'compNone' };
+  if (baseBad) return { ...head, ok: false, reason: 'baseNone' };
   const mP = (RP - CP) / RP;
   const mB = (RB - CB) / RB;
 
@@ -132,7 +135,7 @@ export function priceSpread(clean, report, { alert = PRICE_GAP_ALERT, top = PRIC
   const compared = [];
   for (const it of items.values()) {
     if (it.units.size > 1) {
-      mixedUnits.push({ itemNo: it.itemNo, itemName: it.itemName, units: [...it.units].map((u) => u || '（空白）') });
+      mixedUnits.push({ itemNo: it.itemNo, itemName: it.itemName, customers: it.custs.size, units: [...it.units].map((u) => u || '（空白）') });
       continue;
     }
     if (it.custs.size < 2) continue;
@@ -306,7 +309,9 @@ export function salesReps(clean, report) {
     });
   const low = MARGIN_ALERT.lowMarginPct;
   const maxBelow = Math.max(0, ...rows.map((x) => x.below));
-  const attention = rows.filter((x) => (x.margin != null && x.margin * 100 < low - EPS) || (maxBelow > 0 && x.below === maxBelow)).map((x) => x.name);
+  // 小修 #22：毛利率低於門檻一律寫；「低於成本最多」只在 2 位以上業務員、且最多那位 ≥ 2 筆時寫（並列全列）；同一人只寫一次
+  const belowCounts = rows.length >= 2 && maxBelow >= 2;
+  const attention = rows.filter((x) => (x.margin != null && x.margin * 100 < low - EPS) || (belowCounts && x.below === maxBelow)).map((x) => x.name);
   return {
     rows,
     single: rows.length <= 1,
@@ -317,4 +322,22 @@ export function salesReps(clean, report) {
       overdue: sum(rows, (x) => x.overdue), overdueTotal: report.overdueTotal,
     },
   };
+}
+
+// ------------------------------------------------------------
+/**
+ * 4 號橫軸（小修 #23）：範圍依實際最低、最高收入，對數空間兩端各延伸 0.1。
+ * 刻度：範圍內的 10 的次方；不到 2 個改用 1、2、5 的倍數；還不到 2 個就標最低、最高收入的實際金額。
+ */
+export function quadAxis(minRev, maxRev) {
+  const lo = Math.log10(minRev) - 0.1;
+  const hi = Math.log10(maxRev) + 0.1;
+  const inRange = (v) => Math.log10(v) >= lo - 1e-12 && Math.log10(v) <= hi + 1e-12;
+  const decades = [];
+  for (let k = Math.ceil(lo); k <= Math.floor(hi); k += 1) decades.push(10 ** k);
+  if (decades.length >= 2) return { lo, hi, ticks: decades, kind: 'decade' };
+  const steps = [];
+  for (let k = Math.floor(lo); k <= Math.ceil(hi); k += 1) for (const m of [1, 2, 5]) { const v = m * 10 ** k; if (inRange(v)) steps.push(v); }
+  if (steps.length >= 2) return { lo, hi, ticks: steps, kind: 'step' };
+  return { lo, hi, ticks: minRev === maxRev ? [minRev] : [minRev, maxRev], kind: 'actual' };
 }

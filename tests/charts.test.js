@@ -133,6 +133,15 @@ test('2-4 對比文字：收入比上月 %、毛利率比比較期合併的點�
   assert.equal(up.revenue.tone, null);
   const exact = buildCompare(run([sale('2026/05/10', 1000, 600), sale('2026/06/10', 1000, 650)], '2026-06-30').r);
   assert.equal(exact.margin.tone, 'bad'); // 剛好掉 5.0 點 → 紅（和 6-3 的「含」一致）
+  // 1-4 小修：顏色看四捨五入後的顯示值
+  const shown5 = buildCompare(run([sale('2026/05/10', 1000, 600), sale('2026/06/10', 10000, 6496)], '2026-06-30').r);
+  assert.ok(shown5.margin.value > -5 && shown5.margin.value < -4.95); // 實際 −4.96，顯示「−5.0 點」
+  assert.equal(shown5.margin.tone, 'bad');
+  const zero = buildCompare(run([sale('2026/05/10', 10000, 6000), sale('2026/06/10', 9996, 5998)], '2026-06-30').r);
+  assert.ok(zero.margin.value < 0 && zero.margin.value > -0.05); // 顯示「0.0 點」
+  assert.equal(zero.margin.tone, null);
+  assert.ok(zero.revenue.value < 0 && zero.revenue.value > -0.05); // −0.04%，顯示「0.0%」
+  assert.equal(zero.revenue.tone, null);
 });
 
 test('2-4 對比文字的邊界：上月無交易、上月收入不是正數、本月無交易、比較期無交易', () => {

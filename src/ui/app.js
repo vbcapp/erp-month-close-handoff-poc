@@ -6,7 +6,7 @@
 
 import { APP_VERSION, OVERDUE_BUCKETS, MARGIN_ALERT } from '../config.js';
 import { RULES_NOTICE, SCOPE_LABEL, RESULT, UI_WORDS } from '../issueText.js';
-import { fmtMoney, fmtPct, fmtPoints, fmtPrice, fmtInt } from '../calc/util.js';
+import { fmtMoney, fmtPct, fmtPoints, fmtPrice, fmtInt, roundHalfAway } from '../calc/util.js';
 import { bucketLabels } from '../calc/report.js';
 import { buildTrends, buildCompare, overdueAging, lossRanking, monthlyChartRows } from '../calc/charts.js';
 import { handoffFileName, taipeiStamp } from '../handoff/buildHandoff.js';
@@ -160,6 +160,8 @@ const pctCell = (r) => (r == null ? el('span', { class: 'na' }, '不適用') : e
 /** 計算規格 4-8b：收入為負時毛利率照公式算，加註「收入為負（退貨大於銷貨），僅供參考」 */
 const negNote = (isNeg) => (isNeg ? el('span', { class: 'neg-note', title: '收入為負（退貨大於銷貨），毛利率照公式算，僅供參考' }, '收入為負，僅供參考') : null);
 const pointsTxt = (p) => (p == null ? '—' : `${fmtPoints(p)} 個百分點`);
+/** 變化值的顏色看畫面上四捨五入後的數字（v2.7 1-4 小修）：顯示「0.0」不上色 */
+const shownSign = (p) => Math.sign(roundHalfAway(p, 1));
 
 function custLabel(name, code, otherNames = []) {
   return el('span', { class: 'cust' },
@@ -545,7 +547,7 @@ function renderReportBody() {
     kpi('逾期帳款', odNode, '元',
       kpiTrend((p) => p.overdue, trendText('逾期帳款', (p) => p.overdue, (v) => `${fmtMoney(v)} 元`, () => '', '（依目前資料回推各月月底）')),
       // 原本第二行的附註保留（規格 2-4 末段）；沒有逾期時對比文字已寫「到基準日沒有逾期」，不再重複
-      odCmp, r.overdue.length ? `${r.overdue.length} 家客戶 · ${r.overdueLines} 筆明細` : null, r.overdue.length ? 'warn' : null, 3));
+      odCmp, r.overdue.length ? `${r.overdueLines} 筆明細` : null, r.overdue.length ? 'warn' : null, 3));
   countUp(revNode, base.revenue, fmtMoney);
   countUp(odNode, r.overdueTotal, fmtMoney);
 
@@ -595,7 +597,7 @@ function renderReportBody() {
       el('td', { class: 'r' }, money(a.baseRevenue)),
       el('td', { class: 'r' }, pctCell(a.baseMargin), negNote(a.baseNegative)),
       el('td', { class: 'r' }, a.compMargin == null ? el('span', { class: 'na' }, '無比較資料') : [pctCell(a.compMargin), negNote(a.compNegative)]),
-      el('td', { class: `r ${a.change != null && a.change < 0 ? 'is-down' : ''}` }, el('span', { class: 'delta num' }, pointsTxt(a.change))),
+      el('td', { class: `r ${a.change != null && shownSign(a.change) < 0 ? 'is-down' : ''}` }, el('span', { class: 'delta num' }, pointsTxt(a.change))),
       el('td', {}, el('span', { class: 'tags' }, a.ruleA ? el('span', { class: 'tag tag--bad' }, '掉幅') : null, a.ruleB ? el('span', { class: 'tag tag--warn' }, '偏低') : null)));
   });
 
@@ -605,7 +607,7 @@ function renderReportBody() {
     el('td', { class: 'r' }, money(c.periodRevenue)),
     c.cells.map((x) => el('td', { class: `r cell cell--${x.state}${x.month === r.baseMonth ? ' is-base' : ''}` },
       x.state === 'none' ? el('span', { class: 'na' }, '無交易') : x.state === 'na' ? el('span', { class: 'na' }, '不適用') : pctCell(x.margin),
-      x.change != null ? el('span', { class: `chg ${x.change < 0 ? 'is-down' : x.change > 0 ? 'is-up' : ''}`, title: x.changeNegative ? '這格或前一個月收入為負，變化僅供參考' : null }, fmtPoints(x.change)) : null,
+      x.change != null ? el('span', { class: `chg ${shownSign(x.change) < 0 ? 'is-down' : shownSign(x.change) > 0 ? 'is-up' : ''}`, title: x.changeNegative ? '這格或前一個月收入為負，變化僅供參考' : null }, fmtPoints(x.change)) : null,
       negNote(x.negative || x.changeNegative)))));
 
   // ---------- 逾期 ----------
@@ -677,11 +679,17 @@ function renderReportBody() {
 
   fill(slot,
     kpis, scope,
-    block('全公司逐月概況', `上圖是每月收入（萬元），深色是基準月；下圖是每月毛利率，虛線是 ${low}% 偏低門檻。點＝百分點。`, [
-      monthlyCharts(chartRows.rows, { baseMonth: r.baseMonth, describedBy: 'tbl-company', revenueLabel: revLabel, marginLabel: marLabel }),
-      chartRows.clipped ? el('p', { class: 'chart-note' }, `只畫最近 ${chartRows.rows.length} 個月，完整數字請看表格。`) : null,
-      fold('tbl-company', '收入＝Σ未稅金額；成本＝Σ數量×單位成本',
-        table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot }), narrow)]),
+    // 小修 #16：期間只有 1 個月時兩張圖都不畫，表格直接展開
+    r.companyMonthly.length < 2
+      ? block('全公司逐月概況', '每月收入、成本與毛利率', [
+        el('p', { class: 'chart-note chart-note--lead' }, '只有 1 個月的資料，沒有逐月變化可以畫，數字請看下表。'),
+        fold('tbl-company', '收入＝Σ未稅金額；成本＝Σ數量×單位成本',
+          table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot }), true)])
+      : block('全公司逐月概況', `上圖是每月收入（萬元），深色是基準月；下圖是每月毛利率，虛線是 ${low}% 偏低門檻。點＝百分點。`, [
+        monthlyCharts(chartRows.rows, { baseMonth: r.baseMonth, describedBy: 'tbl-company', revenueLabel: revLabel, marginLabel: marLabel }),
+        chartRows.clipped ? el('p', { class: 'chart-note' }, `只畫最近 ${chartRows.rows.length} 個月，完整數字請看表格。`) : null,
+        fold('tbl-company', '收入＝Σ未稅金額；成本＝Σ數量×單位成本',
+          table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot }), narrow)]),
     block('毛利異常客戶', r.marginAlerts.length
       ? `灰點是 ${cmp.compLabel}合併的毛利率，右點是 ${baseMo}。右點紅色＝低於 ${low}%；橘色＝比前期掉 ${MARGIN_ALERT.dropPoints} 點以上。`
       : `基準月比前 ${r.compMonths.length} 個月合併低 ${MARGIN_ALERT.dropPoints} 個百分點以上，或基準月低於 ${low}%`,

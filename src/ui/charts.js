@@ -213,7 +213,7 @@ export function dumbbell(alerts, o) {
       el('span', { class: 'db-plot' }, track),
       el('span', { class: 'db-txt' },
         el('span', { class: `db-now db-now--${tone}` }, `本月 ${pctText(a.baseMargin)}`),
-        el('span', { class: `db-chg${a.change != null && a.change < 0 ? ' is-down' : ''}` }, chg),
+        el('span', { class: `db-chg${a.change != null && roundHalfAway(a.change, 1) < 0 ? ' is-down' : ''}` }, chg),
         note ? el('span', { class: 'db-ref' }, note) : null));
   });
 

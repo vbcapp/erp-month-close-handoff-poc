@@ -7,7 +7,7 @@ import { cleanRows } from '../src/calc/clean.js';
 import { buildReport } from '../src/calc/report.js';
 import { buildCompare } from '../src/calc/charts.js';
 import {
-  marginBridge, priceSpread, churnAndLate, customerQuadrants, salesReps, lateDays, lateTrend, median, repOf, NO_REP, isSale,
+  marginBridge, priceSpread, churnAndLate, customerQuadrants, salesReps, lateDays, lateTrend, median, repOf, NO_REP, isSale, quadAxis,
 } from '../src/calc/insights.js';
 import { COLUMNS, PRICE_GAP_ALERT, PRICE_GAP_TOP, LATE_TREND_MONTHS, LATE_TREND_MIN_DAYS, INSIGHT_TOP_DRIVERS } from '../src/config.js';
 
@@ -110,6 +110,8 @@ test('1 號：沒有可比較的組合時，降價與進貨變貴都是 0，整�
 
 test('1 號算不出來：前期沒有交易、本月沒有交易、R′ ≤ 0（3-4）', () => {
   assert.equal(marginBridge(...Object.values(run([line('2026/06/10', 1, 10, 6)]))).reason, 'compNone');
+  // 小修 #17：前期與本月都算不出來 → 只回一個原因
+  assert.equal(marginBridge(...Object.values(run([line('2026/01/10', 1, 10, 6), line('2026/06/10', -1, 10, 6)]))).reason, 'bothNone');
   assert.equal(marginBridge(...Object.values(run([line('2026/04/10', 1, 10, 6), line('2026/06/10', -1, 10, 6)]))).reason, 'baseNone');
   const { c, r } = run([
     line('2026/04/10', 100, 10, 6),
@@ -282,7 +284,27 @@ test('5 號：依每一列的業務員加總；各業務員相加＝全公司本
   assert.equal(s.check.below, s.check.belowLines);
   assert.equal(s.check.overdue, s.check.overdueTotal);
   assert.equal(s.single, false);
-  assert.deepEqual(s.attention, ['業務乙', '業務丙']); // 毛利率低於 10%，或低於成本筆數最多（同為 1 筆）
+  // 小修 #22：毛利率低於 10% 一律寫；低於成本最多只有 1 筆 → 不寫
+  assert.deepEqual(s.attention, ['業務乙']);
+  // 2 位以上業務員、最多那位 ≥ 2 筆 → 寫；並列全列；低毛利又最多的人只寫一次
+  const two = salesReps(...Object.values(run([
+    line('2026/06/10', 10, 10, 6, { salesRep: '業務甲' }),
+    line('2026/06/11', 10, 10, 6, { salesRep: '業務乙' }),
+    line('2026/06/12', 1, 5, 6, { salesRep: '業務乙', itemNo: 'L1' }),
+    line('2026/06/13', 1, 5, 6, { salesRep: '業務乙', itemNo: 'L2' }),
+    line('2026/06/14', 1, 5, 6, { salesRep: '業務丙', itemNo: 'L3' }),
+    line('2026/06/15', 1, 5, 6, { salesRep: '業務丙', itemNo: 'L4' }),
+    line('2026/06/16', 100, 10, 6, { salesRep: '業務丙' }),
+  ])));
+  assert.deepEqual(two.attention, ['業務丙', '業務乙']);
+  // 只有 1 位業務員：就算有 2 筆低於成本也不寫「最多」那句
+  const solo = salesReps(...Object.values(run([
+    line('2026/06/10', 100, 10, 6, { salesRep: '業務甲' }),
+    line('2026/06/12', 1, 5, 6, { salesRep: '業務甲', itemNo: 'L1' }),
+    line('2026/06/13', 1, 5, 6, { salesRep: '業務甲', itemNo: 'L2' }),
+  ])));
+  assert.equal(solo.rows[0].below, 2);
+  assert.deepEqual(solo.attention, []);
   const one = salesReps(...Object.values(run([line('2026/06/10', 10, 10, 6, { salesRep: '' })])));
   assert.equal(one.single, true);
   assert.deepEqual(one.rows.map((x) => x.name), [NO_REP]);
@@ -294,4 +316,31 @@ test('交接包程式不引用進階洞察的計算（第零節：只在本機�
     const src = readFileSync(new URL(f, dir), 'utf8');
     assert.ok(!/insights/.test(src), `${f} 不可引用 insights`);
   }
+});
+
+test('4 號橫軸（小修 #23）：依實際收入範圍兩端各留 0.1；刻度 10 的次方 → 1-2-5 → 實際金額', () => {
+  const wide = quadAxis(3000, 2_500_000);
+  assert.ok(close6(wide.lo, Math.log10(3000) - 0.1));
+  assert.ok(close6(wide.hi, Math.log10(2_500_000) + 0.1));
+  assert.equal(wide.kind, 'decade');
+  assert.deepEqual(wide.ticks, [10_000, 100_000, 1_000_000]);
+  const mid = quadAxis(4600, 8850); // 範圍約 3,654～11,142：10 的次方只有 1 萬 → 1-2-5 有 5,000、1 萬
+  assert.equal(mid.kind, 'step');
+  assert.deepEqual(mid.ticks, [5000, 10_000]);
+  const narrow = quadAxis(5200, 7400); // 範圍約 4,130～9,316：1-2-5 只有 5,000 → 標實際金額
+  assert.equal(narrow.kind, 'actual');
+  assert.deepEqual(narrow.ticks, [5200, 7400]);
+  const step = quadAxis(8000, 60_000); // 只有 1 萬一個 10 的次方 → 1 萬、2 萬、5 萬
+  assert.equal(step.kind, 'step');
+  assert.deepEqual(step.ticks, [10_000, 20_000, 50_000]);
+});
+
+test('2 號單位不一致的品號帶客戶數（表格照列用）', () => {
+  const { c, r } = run([
+    line('2026/06/10', 10, 10, 6, { itemNo: 'U1', unit: 'PCS' }),
+    line('2026/06/11', 1, 100, 60, { itemNo: 'U1', unit: 'BOX', taxId: TAX_B }),
+  ]);
+  const p = priceSpread(c, r);
+  assert.equal(p.compared.length, 0);
+  assert.deepEqual(p.mixedUnits.map((x) => [x.itemNo, x.customers, x.units.length]), [['U1', 2, 2]]);
 });

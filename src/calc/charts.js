@@ -6,7 +6,7 @@
 // ============================================================
 
 import { MARGIN_ALERT, OVERDUE_BUCKETS, TREND_MONTHS, MONTHLY_CHART_MAX, LOSS_RANK_TOP } from '../config.js';
-import { addMonths, lastDayOfMonth, monthDiff, monthRange } from './util.js';
+import { addMonths, lastDayOfMonth, monthDiff, monthRange, roundHalfAway } from './util.js';
 import { marginOf } from './report.js';
 
 const EPS = 1e-9; // 和 report.js 的門檻比較用同一個容差
@@ -129,7 +129,8 @@ export function buildCompare(report) {
   else if (prev.revenue <= 0) revenue = { kind: 'prevNotPositive' };
   else {
     const pct = ((base.revenue - prev.revenue) / prev.revenue) * 100;
-    revenue = { kind: 'ok', value: pct, tone: pct < 0 ? 'warn' : null };
+    // 1-4 小修：顏色看畫面上四捨五入後的數字，「0.0%」不上色
+    revenue = { kind: 'ok', value: pct, tone: roundHalfAway(pct, 1) < 0 ? 'warn' : null };
   }
 
   // 比較期：和 6-3 同一個比較期（基準月前 compareMonths 個日曆月）合併
@@ -141,7 +142,8 @@ export function buildCompare(report) {
   else if (!compRows || compRev <= 0) margin = { kind: 'compNone' };
   else {
     const pts = (base.margin - marginOf(compRev, compCost)) * 100;
-    const tone = pts <= -MARGIN_ALERT.dropPoints + EPS ? 'bad' : pts < 0 ? 'warn' : null;
+    const shown = roundHalfAway(pts, 1); // 1-4 小修：看顯示值，「−5.0 點」算掉 5 點、「0.0 點」不上色
+    const tone = shown <= -MARGIN_ALERT.dropPoints ? 'bad' : shown < 0 ? 'warn' : null;
     margin = { kind: 'ok', value: pts, tone, compMargin: marginOf(compRev, compCost) };
   }
 
