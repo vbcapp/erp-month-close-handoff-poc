@@ -78,6 +78,10 @@
 :root .status-u { font-size: 11.5px; color: #6f7a86; }
 :root .led { background: #3ccf8e; box-shadow: 0 0 0 3px rgba(60, 207, 142, .18), 0 0 10px rgba(60, 207, 142, .6); animation: b-pulse 2.6s ease-in-out infinite; }
 @keyframes b-pulse { 50% { box-shadow: 0 0 0 5px rgba(60, 207, 142, .06), 0 0 14px rgba(60, 207, 142, .35); } }
+:root .bar-current { color: #c9d1d9; }
+:root .hist-btn { padding: 4px 10px 4px 12px; color: #a9b3bd; }
+:root .hist-btn:hover, :root .hist-btn[aria-expanded='true'] { background: #2b323b; color: var(--bar-ink); }
+:root .hist-btn .status-l { color: inherit; }
 
 /* ---------- 版面：左側步驟軌＋主內容 ---------- */
 :root .shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-areas: 'steps hero' 'steps main'; grid-template-rows: auto 1fr; min-height: calc(100vh - var(--bar-h)); }
@@ -156,20 +160,22 @@
   :root .bar-in { padding: 0 12px; gap: 10px; }
   :root .status-item { padding: 4px 8px; }
 }
+@media (max-width: 767px) {
+  :root .bar-in { padding: 6px 12px 8px; }
+  :root .bar-current { color: #c9d1d9; }
+}
 @media (max-width: 560px) {
-  /* 頂列在手機上放得下「對外連線 0 次｜已存 2 筆｜代號 67 個｜重置代號」：間距收窄 */
-  :root .bar-in { gap: 8px; padding: 0 10px; }
+  /* 頂列第一行在手機上放得下「對外連線 0 次｜已保存 128 筆 ›」：間距收窄 */
+  :root .bar-in { column-gap: 8px; padding-left: 10px; padding-right: 10px; }
   :root .status { padding: 2px; }
-  :root .status-item { padding: 4px 6px; gap: 3px; }
-  :root .status-saved { gap: 3px; }
-  :root .status-sep { margin: 0; }
+  :root .status-item { padding: 4px 8px; gap: 3px; }
+  :root .hist-btn { padding: 4px 10px; gap: 6px; }
   :root .kpi-value .num { font-size: 22px; }
   :root .kpi { padding: 14px 14px; }
 }
 @media (max-width: 400px) {
-  /* 很窄的手機：「本機處理」在手機上本來就只剩綠點，「對外連線 0 次」的「次」也省略，讓出位置給保存數字（數字到四位數也不超出畫面、不壓到標誌） */
+  /* 很窄的手機：「本機處理」在手機上本來就只剩綠點，先拿掉，讓出位置給保存筆數（數字到四位數也不超出畫面、不壓到標誌） */
   :root .status-local { display: none; }
   :root .status-local + .status-item { border-left: 0; }
-  :root .status-local + .status-item .status-u { display: none; }
-  :root .bar-in { gap: 6px; }
+  :root .bar-in { column-gap: 6px; }
 }

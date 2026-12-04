@@ -347,3 +347,32 @@ test('還原只用這筆紀錄的代號快照：別筆紀錄的代號一律查�
   assert.deepEqual(r.summary.unknown, [snapB[1].code]);
   assert.equal(r.summary.restored, 1);
 });
+
+test('v2.6 抽屜的唯讀查詢：各筆的貼回還原紀錄（舊到新）、代號組建立時間；只讀不寫、資料庫版本仍是 1', async () => {
+  let t = Date.parse('2026-12-04T07:00:00Z');
+  const { store } = await fresh({ now: () => new Date((t += 60000)) });
+  await store.ensureSettings();
+  const a = await upload(store, FILE_A, 'a.csv');
+  const b = await upload(store, FILE_B, 'b.csv');
+  const s = createSession();
+  s.open(a.parsed, { codeSnapshot: a.saved.codeSnapshot, record: a.saved.record });
+  for (const x of ['x1', 'x2', 'x3', 'x4']) await store.addDecision(a.saved.record.id, decisionData(s.state, x, s.restore(x)));
+  const before = await store.tableCounts();
+
+  const m = await store.decisionsByUpload([a.saved.record.id, b.saved.record.id, '不存在']);
+  assert.deepEqual(m.get(a.saved.record.id).map((d) => d.replyText), ['x1', 'x2', 'x3', 'x4']);
+  assert.deepEqual(m.get(b.saved.record.id), []);
+  assert.deepEqual(m.get('不存在'), []);
+
+  let sets = await store.listCodeSets();
+  assert.deepEqual(sets.map((x) => x.setNo), [1]);
+  await store.resetCodes();
+  sets = await store.listCodeSets();
+  assert.deepEqual(sets.map((x) => x.setNo), [1, 2]);
+  assert.ok(sets[1].createdAt > sets[0].createdAt);
+  assert.deepEqual(Object.keys(sets[0]).sort(), ['createdAt', 'setNo']);
+
+  const after = await store.tableCounts();
+  assert.deepEqual({ ...after, codeSets: after.codeSets - 1, settings: after.settings }, before); // 只有重置多了一組
+  assert.equal(store.db.version, 1);
+});

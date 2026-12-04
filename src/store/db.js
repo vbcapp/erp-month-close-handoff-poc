@@ -283,6 +283,25 @@ function makeStore(db, opts) {
       return rows.sort(byOrder);
     },
 
+    /** v2.6 歷史紀錄抽屜（唯讀）：多筆上傳紀錄各自的貼回還原紀錄，用 uploadId 索引查，每筆舊到新 */
+    async decisionsByUpload(uploadIds) {
+      return inTx(db, ['decisions'], 'readonly', async (tx) => {
+        const idx = tx.objectStore('decisions').index('uploadId');
+        const out = new Map();
+        for (const id of uploadIds) {
+          // eslint-disable-next-line no-await-in-loop
+          out.set(id, (await req(idx.getAll(id))).sort(byOrder));
+        }
+        return out;
+      });
+    },
+
+    /** v2.6 歷史紀錄抽屜（唯讀）：所有代號組（編號、建立時間），舊到新 */
+    async listCodeSets() {
+      const rows = await inTx(db, ['codeSets'], 'readonly', (tx) => req(tx.objectStore('codeSets').getAll()));
+      return rows.map((r) => ({ setNo: r.setNo, createdAt: r.createdAt })).sort((a, b) => a.setNo - b.setNo);
+    },
+
     /** 刪除一筆上傳紀錄和掛在下面的貼回還原紀錄（5-6）；不動代號表 */
     async deleteUpload(id) {
       return inTx(db, ['uploads', 'decisions'], 'readwrite', async (tx) => {

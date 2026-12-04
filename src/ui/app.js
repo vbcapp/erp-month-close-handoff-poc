@@ -15,6 +15,7 @@ import { createSession, parseFile, isSavable, storableHandoff } from '../session
 import { openStore, DB_NAME, DB_VERSION } from '../store/db.js';
 import { saveUploadOrFallback, decisionData, replayDecision, STORE_MESSAGES } from '../store/persist.js';
 import { el, $, $$, fill, reduceMotion } from './dom.js';
+import { monthTitle, recordTitle, dayLabel, timeLabel, middleEllipsis, previewText, groupHistory, currentLabel, DECISION_PREVIEW_MAX } from './historyView.js';
 
 const session = createSession();
 
@@ -34,6 +35,11 @@ const persist = {
   replayMismatch: [], // 回看貼回還原紀錄時，重新還原和存下的文字不同（第六節）
   estimate: null,
   tableCounts: null,
+  // v2.6 歷史紀錄抽屜
+  codeSets: [], // 所有代號組（編號、建立時間）
+  decsByUpload: new Map(), // 上傳紀錄編號 → 它的貼回還原紀錄（舊到新）
+  listError: false, // 讀清單失敗
+  viewing: null, // 這個分頁打開舊紀錄時：{ id, latestId, oldCodes }（第四節，只在打開那一刻判斷）
 };
 const OPEN_KEY = 'erp-month-close-handoff:open-record';
 const CHANNEL_NAME = 'erp-month-close-handoff';
@@ -97,32 +103,49 @@ function updateLive() {
   if ($('[data-tech]')?.open) renderTech();
 }
 
-/** 頂列（10-1）：已保存幾筆、目前代號幾個；只放記憶體時顯示「這次不會保存」 */
+/**
+ * 頂列（10-1，v2.6 第二節）：對外連線｜目前：某月月結｜「已保存 N 筆紀錄」按鈕（打開抽屜）｜目前代號｜重置代號。
+ * 只放記憶體時按鈕寫「這次不會保存」，照樣可以點；不顯示代號數與重置。手機版代號數與重置移到抽屜（CSS 控制）。
+ * 每 3 秒會被呼叫一次，所以只改文字，不重建元素（不搶走焦點）。
+ */
 function renderSaved() {
-  const info = $('[data-saved-info]');
-  const mem = $('[data-memory-top]');
-  const reset = $('[data-reset-codes]');
   const idb = persist.mode === 'idb';
-  info.hidden = persist.mode === 'memory';
-  mem.hidden = persist.mode !== 'memory';
-  reset.hidden = !idb;
-  info.title = STORE_MESSAGES.storageNote;
-  $('[data-saved-note]').textContent = persist.mode === 'memory' ? STORE_MESSAGES.memoryBanner : STORE_MESSAGES.storageNote;
+  const mem = persist.mode === 'memory';
   const sm = persist.summary;
-  $('[data-live="uploads"]').textContent = idb && sm ? String(sm.uploads) : '—';
-  $('[data-live="codes"]').textContent = idb && sm ? String(sm.currentCodes) : '—';
+  $('[data-hist-saved]').hidden = mem;
+  $('[data-hist-memory]').hidden = !mem;
+  $('[data-codes-top]').hidden = !idb;
+  $('[data-reset-top]').hidden = !idb;
+  setText($('[data-live="uploads"]'), idb && sm ? String(sm.uploads) : '—');
+  setText($('[data-live="codes"]'), idb && sm ? String(sm.currentCodes) : '—');
+  const cur = currentLabel(currentView());
+  setText($('[data-current]'), cur);
+  $('[data-current]').title = cur;
 }
 
-/** 重新讀頂列數字和歷史紀錄清單（另一個分頁改過也會跟著更新） */
+/** 頂列「目前」那一格要的資料；沒有打開任何紀錄時是 null */
+function currentView() {
+  const s = session.state;
+  if (!s || s.failed) return null;
+  return { mode: persist.mode, closingDate: s.closingDate, record: s.record };
+}
+
+function setText(node, text) {
+  if (node && node.textContent !== text) node.textContent = text;
+}
+
+/** 重新讀頂列數字和歷史紀錄清單（另一個分頁改過也會跟著更新）；抽屜開著就跟著重畫 */
 async function refreshMeta() {
-  if (persist.mode !== 'idb') { renderSaved(); renderHistory(); return; }
+  if (persist.mode !== 'idb') { renderSaved(); renderDrawer(); return; }
   try {
-    const [summary, history] = await Promise.all([persist.store.summary(), persist.store.listUploads()]);
-    persist.summary = summary;
-    persist.history = history;
-  } catch { /* 讀不到就維持上一次的數字 */ }
+    const [summary, history, codeSets] = await Promise.all([persist.store.summary(), persist.store.listUploads(), persist.store.listCodeSets()]);
+    const decsByUpload = await persist.store.decisionsByUpload(history.map((h) => h.id));
+    Object.assign(persist, { summary, history, codeSets, decsByUpload, listError: false });
+  } catch {
+    persist.listError = true; // 頂列維持上一次的數字；抽屜顯示讀不出來（3-5）
+  }
   renderSaved();
-  renderHistory();
+  renderDrawer();
   if ($('[data-tech]')?.open) renderTech();
 }
 
@@ -267,7 +290,7 @@ async function handleFile(file) {
     if (persist.mode === 'idb' && isSavable(parsed)) {
       // 讀檔、清洗都在交易之外先做完；發代號＋存紀錄在同一個交易（4-2）
       const r = await saveUploadOrFallback(persist.store, { parsed, fileBytes: buf, appVersion: APP_VERSION });
-      session.open(parsed, { codeSnapshot: r.codeSnapshot, record: r.persisted ? recordMeta(r.record) : { persisted: false, message: r.message } });
+      session.open(parsed, { codeSnapshot: r.codeSnapshot, record: r.persisted ? recordMeta(r.record) : { persisted: false, message: r.message, quota: r.message === STORE_MESSAGES.quota } });
       if (r.persisted) {
         setOpenId(r.record.id);
         broadcast('uploaded', r.record.id);
@@ -284,6 +307,7 @@ async function handleFile(file) {
     zone.classList.remove('is-busy');
   }
   persist.decisions = [];
+  persist.viewing = null; // 新上傳的一筆就是最新的：不顯示舊紀錄橫幅（第六節）
   $('[data-reply]').value = '';
   updateReplyCount();
   renderAll();
@@ -304,6 +328,12 @@ async function openRecord(id) {
   const parsed = parseFile(new Uint8Array(rec.fileBytes), rec.fileName);
   session.open(parsed, { codeSnapshot: rec.codeSnapshot, closingDate: rec.closingDate, handoffs: rec.handoffs, record: recordMeta(rec) });
   setOpenId(id);
+  // 舊紀錄橫幅（第四節）：只在打開的那一刻判斷這筆是不是上傳時間最新的；之後別的分頁上傳不會讓橫幅冒出來
+  const latestId = persist.history[0]?.id ?? null;
+  const currentSet = persist.summary?.setNo;
+  persist.viewing = latestId && latestId !== id
+    ? { id, latestId, oldCodes: currentSet != null && rec.setNo < currentSet }
+    : null;
   try { persist.decisions = await persist.store.listDecisions(id); } catch { persist.decisions = []; }
   $('[data-reply]').value = '';
   updateReplyCount();
@@ -317,7 +347,8 @@ function markRecordDeleted() {
   rec.deleted = true;
   // 開著的紀錄編號留著：重新整理時才知道「原本開著的那一筆已刪除」，改開最新一筆並提示（5-3）
   addNotice(STORE_MESSAGES.recordDeletedElsewhere);
-  renderHistory();
+  renderSaved();
+  renderDrawer();
 }
 
 /** 寫入開著的紀錄（基準日、交接包）；紀錄已被刪除就不寫，畫面照常 */
@@ -503,7 +534,7 @@ function renderReportBody() {
         el('div', { class: 'od-detail' },
           el('div', { class: 'od-facts' },
             el('span', {}, `${g.lines} 筆明細 · ${g.orders.length} 張訂單`),
-            el('span', { class: 'buckets' }, labels.map((l, bi) => el('span', { class: `bucket${g.buckets[bi] ? ' has' : ''}` }, el('b', {}, String(g.buckets[bi])), l)))),
+            el('span', { class: 'buckets' }, labels.map((l, bi) => el('span', { class: `bucket${g.buckets[bi] ? ' has' : ''}`, title: `逾期 ${l}的明細有 ${g.buckets[bi]} 筆` }, el('b', {}, String(g.buckets[bi])), ` 筆 · ${l}`)))),
           el('dl', { class: 'contact' },
             el('div', {}, el('dt', {}, '聯絡人'), el('dd', {}, g.contact.contact || '（空白）')),
             el('div', {}, el('dt', {}, '電話'), el('dd', { class: 'mono' }, g.contact.phone || '（空白）')),
@@ -847,54 +878,302 @@ function renderNotices() {
   fill(slot, list);
 }
 
-function renderHistory() {
-  const slot = $('[data-slot="history"]');
-  if (persist.mode !== 'idb' || !persist.history.length) { slot.replaceChildren(); return; }
-  const wasOpen = $('details', slot)?.open ?? false;
-  const cur = session.state?.record;
-  const openId = cur?.persisted && !cur.deleted ? cur.id : null;
-  const items = persist.history.map((h) => el('li', { class: `hist${h.id === openId ? ' is-current' : ''}` },
-    el('div', { class: 'hist-main' },
-      el('span', { class: 'hist-name' }, h.fileName || '（未命名檔案）', h.id === openId ? el('span', { class: 'tag tag--ok' }, '目前顯示') : null),
-      el('span', { class: 'hist-meta' },
-        el('span', { class: 'mono' }, `${taipeiStamp(new Date(h.uploadedAt))} 上傳`),
-        el('span', {}, `基準日 ${h.closingDate}`),
-        el('span', {}, `${h.customers} 家客戶`),
-        el('span', {}, `第 ${h.setNo} 組代號`),
-        el('span', {}, `貼回還原 ${h.decisions} 筆`))),
-    el('span', { class: 'hist-actions' },
-      el('button', { type: 'button', class: 'btn btn-ghost', 'data-open-record': h.id, disabled: h.id === openId }, '打開'),
-      el('button', { type: 'button', class: 'btn btn-quiet', 'data-delete-record': h.id }, '刪除'))));
-  fill(slot, el('details', { class: 'history-box', open: wasOpen },
-    el('summary', {}, el('span', {}, `歷史紀錄（${persist.history.length} 筆）`), el('span', { class: 'chev', 'aria-hidden': 'true' })),
-    el('ul', { class: 'hist-list' }, items)));
+// ============================================================
+// 看舊紀錄時的橫幅（v2.6 第四節）
+// ============================================================
+function renderViewing() {
+  const slot = $('[data-slot="viewing"]');
+  const v = persist.viewing;
+  const s = session.state;
+  const rec = s?.record;
+  if (!v || persist.mode !== 'idb' || !s || s.failed || !rec?.persisted || rec.id !== v.id) { slot.replaceChildren(); return; }
+  const title = monthTitle(s.closingDate);
+  const day = dayLabel(rec.uploadedAt);
+  const which = title ? `${title}（${day} 上傳）` : `${day} 上傳的紀錄`;
+  fill(slot, el('div', { class: 'viewing enter', 'data-viewing-banner': '', tabindex: '-1', role: 'region', 'aria-label': '舊紀錄提示' },
+    el('span', { class: 'viewing-ico', 'aria-hidden': 'true' }),
+    el('div', { class: 'viewing-txt' },
+      el('p', {}, el('strong', {}, `你正在看舊紀錄：${which}。`), '在這裡貼回的 AI 回覆，會存在這筆紀錄下。'),
+      v.oldCodes ? el('p', { class: 'viewing-old' }, '這筆用的是重置前的代號，請貼回當時那個 AI 對話的回覆。') : null),
+    el('button', { type: 'button', class: 'btn btn-quiet viewing-btn', 'data-back-latest': '' }, '回到最新')));
 }
 
-async function onOpenRecord(id) {
-  if (persist.mode !== 'idb') return;
-  const ok = await openRecord(id);
-  if (!ok) { toast('這筆紀錄已經刪除。', 'warn'); await refreshMeta(); return; }
+/** 「回到最新」：打開上傳時間最新的那一筆；當時最新那一筆已被刪掉就開剩下最新的一筆，照 5-3 提示 */
+async function onBackToLatest() {
+  const v = persist.viewing;
+  if (!v || persist.mode !== 'idb') return;
+  await refreshMeta();
+  let target = persist.history[0]?.id;
+  if (!target) return;
+  let notice = !persist.history.some((h) => h.id === v.latestId);
+  if (target === session.state?.record?.id) {
+    persist.viewing = null;
+  } else {
+    let ok = await openRecord(target).catch(() => false);
+    if (!ok) {
+      await refreshMeta();
+      target = persist.history[0]?.id;
+      ok = target ? await openRecord(target).catch(() => false) : false;
+      notice = true;
+    }
+    if (!ok) { toast('這筆紀錄已經刪除。', 'warn'); return; }
+    persist.viewing = null;
+  }
+  if (notice) addNotice(STORE_MESSAGES.openedLatestInstead, 'warn');
   restoreFoot = null;
   renderAll();
-  await refreshMeta();
-  toast('已打開這筆紀錄');
-  $('#sec-upload').scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });
+  refreshMeta();
+  focusAfterOpen('report');
 }
 
-/** 刪除單筆紀錄（5-6、10-4） */
+/** 打開紀錄後焦點移到報表最上方的標題；有橫幅時移到橫幅（第五節） */
+function focusAfterOpen(where) {
+  let target;
+  if (where === 'decisions') target = $('#decisions .history-box > summary');
+  if (!target) target = $('[data-viewing-banner]');
+  if (!target) {
+    const has = session.state && !session.state.failed;
+    target = has ? $('#rp-h') : $('#up-h');
+    target.setAttribute('tabindex', '-1');
+  }
+  target.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: where === 'decisions' ? 'center' : 'start' });
+  target.focus({ preventScroll: true });
+}
+
+// ============================================================
+// 歷史紀錄抽屜（v2.6 第三節）
+// ------------------------------------------------------------
+// 原生 <dialog>＋showModal：後面的頁面不能點、不能被 Tab 到。Esc、「關閉」、點遮罩都會關，焦點回到頂列按鈕。
+// 清單只讀資料庫，不寫；抽屜開著時別的分頁上傳、刪除、重置，透過 refreshMeta 即時重畫。
+// ============================================================
+const drawerUi = { menuFor: null, closing: false, returnFocus: true };
+const drawerEl = () => $('[data-drawer]');
+
+function openDrawer() {
+  const d = drawerEl();
+  if (d.open) return;
+  drawerUi.menuFor = null;
+  drawerUi.returnFocus = true;
+  renderDrawer(true);
+  d.classList.remove('is-closing');
+  d.showModal();
+  document.documentElement.classList.add('drawer-open');
+  d.append($('[data-toast]')); // 抽屜在最上層，提示要跟著放進抽屜才看得到
+  $('[data-hist-open]').setAttribute('aria-expanded', 'true');
+  $('[data-slot="drawer"]').scrollTop = 0;
+  $('#hist-title').focus();
+  if (persist.mode === 'idb') refreshMeta();
+}
+
+/** 關抽屜（有滑出動畫；系統開了減少動態效果就直接關） */
+function closeDrawer({ returnFocus = true } = {}) {
+  const d = drawerEl();
+  if (!d.open) return Promise.resolve();
+  drawerUi.returnFocus = returnFocus;
+  drawerUi.menuFor = null;
+  if (drawerUi.closing) return drawerUi.closing;
+  if (reduceMotion()) { d.close(); return Promise.resolve(); }
+  d.classList.add('is-closing');
+  drawerUi.closing = new Promise((resolve) => {
+    let done = false;
+    const end = (e) => {
+      if (e && e.target !== d) return; // 裡面元素的動畫也會冒泡上來
+      if (done) return;
+      done = true;
+      d.removeEventListener('animationend', end);
+      d.classList.remove('is-closing');
+      if (d.open) d.close();
+      resolve();
+    };
+    d.addEventListener('animationend', end);
+    setTimeout(end, 360);
+  });
+  return drawerUi.closing;
+}
+
+/** 抽屜關掉之後（不管是怎麼關的） */
+function onDrawerClosed() {
+  drawerUi.closing = false;
+  drawerUi.menuFor = null;
+  document.documentElement.classList.remove('drawer-open');
+  document.body.append($('[data-toast]'));
+  const btn = $('[data-hist-open]');
+  btn.setAttribute('aria-expanded', 'false');
+  if (drawerUi.returnFocus) btn.focus();
+  drawerUi.returnFocus = true;
+}
+
+/** 抽屜裡的「⋯」選單 */
+function openMenu(id) {
+  closeMenu();
+  const menu = document.getElementById(`menu-${id}`);
+  const btn = $(`[data-more="${CSS.escape(id)}"]`, drawerEl());
+  if (!menu || !btn) return;
+  drawerUi.menuFor = id;
+  menu.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  $('[role="menuitem"]', menu)?.focus();
+}
+
+function closeMenu({ focusBtn = false } = {}) {
+  const id = drawerUi.menuFor;
+  drawerUi.menuFor = null;
+  for (const m of $$('.rec-menu', drawerEl())) m.hidden = true;
+  for (const b of $$('[data-more]', drawerEl())) b.setAttribute('aria-expanded', 'false');
+  if (focusBtn && id) $(`[data-more="${CSS.escape(id)}"]`, drawerEl())?.focus();
+}
+
+/** Tab／Shift＋Tab 只在抽屜裡循環 */
+function trapTab(e) {
+  const d = drawerEl();
+  const list = $$('button, summary, [href], input, textarea, [tabindex]', d)
+    .filter((x) => x.tabIndex >= 0 && !x.disabled && x.getClientRects().length);
+  if (!list.length) return;
+  const first = list[0];
+  const last = list.at(-1);
+  const active = document.activeElement;
+  if (e.shiftKey && (active === first || active === $('#hist-title') || !d.contains(active))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (active === last || !d.contains(active))) { e.preventDefault(); first.focus(); }
+}
+
+/**
+ * 重畫抽屜內容。開著時才畫（force 用在打開的那一刻）。
+ * 重畫前記住焦點（data-fk）、展開的貼回還原紀錄、捲動位置，畫完放回去；焦點所在的那一筆不見了就移到抽屜標題。
+ */
+function renderDrawer(force = false) {
+  const d = drawerEl();
+  if (!d || (!force && !d.open)) return;
+  const body = $('[data-slot="drawer"]');
+  const active = document.activeElement;
+  const focusIn = body.contains(active);
+  const focusKey = focusIn ? active.closest('[data-fk]')?.dataset.fk : null;
+  const openDecs = new Set($$('details[data-dec-id][open]', body).map((x) => x.dataset.decId));
+  const scroll = body.scrollTop;
+  if (drawerUi.menuFor && !persist.history.some((h) => h.id === drawerUi.menuFor)) drawerUi.menuFor = null;
+  fill(body, drawerContent(openDecs));
+  body.scrollTop = scroll;
+  if (focusIn) {
+    const again = focusKey ? body.querySelector(`[data-fk="${CSS.escape(focusKey)}"]`) : null;
+    (again && again.getClientRects().length ? again : $('#hist-title')).focus({ preventScroll: true });
+  }
+}
+
+function drawerContent(openDecs) {
+  if (persist.mode === 'memory') {
+    return el('p', { class: 'drawer-msg' }, '這個瀏覽器不允許保存資料（可能是無痕視窗或瀏覽器設定），所以這裡沒有歷史紀錄。現在畫面上的報表、代號和還原結果只留在這個分頁，關閉就會消失。若要保存，請改用一般視窗開啟這個網址。');
+  }
+  if (persist.mode !== 'idb') return el('p', { class: 'drawer-msg' }, '正在讀取這台電腦保存的紀錄，請稍候。');
+  const sm = persist.summary;
+  const out = [
+    el('p', { class: 'drawer-note' }, el('span', { class: 'drawer-note-ico', 'aria-hidden': 'true' }), STORE_MESSAGES.storageNote),
+    // 手機版才看得到（桌機在頂列）
+    el('div', { class: 'drawer-codes' },
+      el('span', { class: 'drawer-codes-n' }, '目前代號 ', el('b', { class: 'num' }, sm ? String(sm.currentCodes) : '—'), ' 個'),
+      el('button', { type: 'button', class: 'btn btn-quiet drawer-reset', 'data-reset-codes': '', 'data-fk': 'reset' }, '重置代號')),
+  ];
+  const s = session.state;
+  const rec = s?.record;
+  if (s && !s.failed && rec && !rec.persisted && rec.message) {
+    out.push(el('div', { class: 'callout callout--warn drawer-unsaved' },
+      el('span', {}, `目前畫面上的「${recordTitle(s.closingDate)}」沒有保存，關閉分頁就會消失。${rec.quota ? '請刪除幾筆舊的紀錄，再上傳一次。' : '請重新整理後再上傳一次；如果還是不行，請改用一般視窗或換一個瀏覽器。'}`)));
+  }
+  if (persist.listError) {
+    out.push(el('p', { class: 'drawer-msg' }, '歷史紀錄暫時讀不出來。請重新整理頁面；如果還是不行，請改用一般視窗或換一個瀏覽器。'));
+    return out;
+  }
+  if (!persist.history.length) {
+    out.push(el('div', { class: 'drawer-empty' },
+      el('p', {}, '還沒有保存任何紀錄。把 ERP 匯出的 CSV 拖到上傳區，讀完就會保存在這裡。'),
+      el('button', { type: 'button', class: 'btn btn-primary', 'data-goto-upload': '', 'data-fk': 'upload' }, '回到上傳區')));
+    return out;
+  }
+  const groups = groupHistory(persist.history, persist.codeSets, sm?.setNo ?? 1);
+  out.push(groups.map((g, gi) => el('section', { class: `drawer-group${g.heading ? ` is-${g.heading.kind}` : ''}`, 'aria-labelledby': g.heading ? `hg-${gi}` : null },
+    g.heading ? el('div', { class: 'group-head' },
+      el('h3', { class: 'group-h', id: `hg-${gi}` }, el('span', { class: 'group-led', 'aria-hidden': 'true' }), g.heading.text),
+      g.heading.note ? el('p', { class: 'group-note' }, g.heading.note) : null) : null,
+    el('ul', { class: 'rec-list' }, g.items.map((h) => recordItem(h, openDecs))))));
+  return out;
+}
+
+function recordItem(h, openDecs) {
+  const cur = session.state?.record;
+  const isCur = !!(cur?.persisted && !cur.deleted && cur.id === h.id);
+  const title = recordTitle(h.closingDate);
+  const decs = (persist.decsByUpload.get(h.id) || []).slice().reverse(); // 最新在最上面
+  const menuOpen = drawerUi.menuFor === h.id;
+  const more = decs.length - DECISION_PREVIEW_MAX;
+  return el('li', { class: `rec${isCur ? ' is-current' : ''}` },
+    el('div', { class: 'rec-row' },
+      // 整列是一顆按鈕（打開這筆）；「⋯」和貼回還原紀錄放在按鈕外面
+      el('button', { type: 'button', class: 'rec-open', 'data-open-record': h.id, 'data-fk': `open:${h.id}`, 'aria-current': isCur ? 'true' : null },
+        el('span', { class: 'rec-title' }, el('span', { class: 'rec-month' }, title), isCur ? el('span', { class: 'tag tag--ok' }, '目前顯示') : null),
+        el('span', { class: 'rec-sub' },
+          el('span', { class: 'rec-file', title: h.fileName || '' }, middleEllipsis(h.fileName || '（未命名檔案）')),
+          el('span', { class: 'rec-dot', 'aria-hidden': 'true' }, '・'),
+          el('span', { class: 'rec-time' }, `${timeLabel(h.uploadedAt)} 上傳`))),
+      el('div', { class: 'rec-more' },
+        el('button', {
+          type: 'button', class: 'rec-more-btn', 'data-more': h.id, 'data-fk': `more:${h.id}`,
+          'aria-haspopup': 'menu', 'aria-expanded': String(menuOpen), 'aria-controls': `menu-${h.id}`, 'aria-label': `更多動作：${title}`,
+        }, el('span', { class: 'rec-more-dots', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'))),
+        el('div', { class: 'rec-menu', id: `menu-${h.id}`, role: 'menu', 'aria-label': `更多動作：${title}`, hidden: !menuOpen },
+          el('button', { type: 'button', role: 'menuitem', class: 'rec-menu-item', 'data-delete-record': h.id, 'data-fk': `del:${h.id}` }, '刪除這筆紀錄')))),
+    decs.length
+      ? el('ul', { class: 'rec-decs', 'aria-label': `${title}的貼回還原紀錄` },
+        decs.slice(0, DECISION_PREVIEW_MAX).map((d) => decisionItem(d, openDecs)),
+        more > 0 ? el('li', {}, el('button', { type: 'button', class: 'rec-decs-more', 'data-open-decisions': h.id, 'data-fk': `moredec:${h.id}` }, `還有 ${more} 筆，打開紀錄查看`)) : null)
+      : el('p', { class: 'rec-none' }, '還沒有貼回 AI 回覆'));
+}
+
+/** 一筆貼回還原紀錄：時間＋前 24 字，點開看還原後全文（純文字） */
+function decisionItem(d, openDecs) {
+  return el('li', {},
+    el('details', { class: 'rec-dec', 'data-dec-id': d.id, open: openDecs.has(d.id) },
+      el('summary', { 'data-fk': `dec:${d.id}` },
+        el('span', { class: 'rec-dec-chev', 'aria-hidden': 'true' }),
+        el('span', { class: 'rec-dec-when' }, timeLabel(d.createdAt)),
+        '　',
+        el('span', { class: 'rec-dec-txt' }, previewText(d.restoredText) || '（空白）')),
+      el('div', { class: 'rec-dec-body' },
+        d.unknownCodes?.length ? el('p', { class: 'rec-dec-unk' }, `有 ${d.unknownCodes.length} 個代號查無對應：${d.unknownCodes.join('、')}`) : null,
+        el('div', { class: 'rec-dec-full', tabindex: '0', 'aria-label': '還原後全文' }, d.restoredText))));
+}
+
+/** 從抽屜打開一筆紀錄（5-2）：關抽屜，焦點移到報表最上方（有橫幅時移到橫幅）；點的是開著的那一筆就只關抽屜 */
+async function onOpenRecord(id, where = 'report') {
+  if (persist.mode !== 'idb') return;
+  const cur = session.state?.record;
+  const isCur = cur?.persisted && !cur.deleted && cur.id === id;
+  if (isCur && where !== 'decisions') { await closeDrawer(); return; }
+  if (!isCur) {
+    const ok = await openRecord(id).catch(() => false);
+    if (!ok) { toast('這筆紀錄已經刪除。', 'warn'); await refreshMeta(); return; }
+    restoreFoot = null;
+    renderAll();
+  }
+  await closeDrawer({ returnFocus: false });
+  focusAfterOpen(where);
+  refreshMeta();
+}
+
+/** 刪除單筆紀錄（5-6、10-4）：從抽屜的「⋯」選單進來 */
 async function onDeleteRecord(id) {
   const h = persist.history.find((x) => x.id === id);
   if (!h) return;
+  const order = $$('[data-open-record]', drawerEl()).map((b) => b.dataset.openRecord);
+  const moreBtn = () => $(`[data-more="${CSS.escape(id)}"]`, drawerEl());
   const n = h.decisions;
   const ok = await confirmDialog('刪除這筆紀錄？', [
     el('p', {}, `會刪除「${h.fileName}」（${taipeiStamp(new Date(h.uploadedAt))} 上傳）的檔案內容、報表、交接包${n ? `，以及掛在下面的 ${n} 筆貼回還原紀錄` : ''}。`, el('strong', {}, '刪除後無法復原。')),
     el('p', {}, '不會影響其他紀錄，也不會改變客戶代號。'),
   ], '刪除');
-  if (!ok) return;
+  if (!ok) { moreBtn()?.focus(); return; }
   try {
     await persist.store.deleteUpload(id);
   } catch {
     toast('刪除沒有成功，請重新整理後再試一次。', 'bad');
+    moreBtn()?.focus();
     return;
   }
   broadcast('deleted', id);
@@ -905,12 +1184,19 @@ async function onDeleteRecord(id) {
     if (!latest || !(await openRecord(latest))) {
       session.clear();
       persist.decisions = [];
+      persist.viewing = null;
       setOpenId(null);
     }
+    persist.viewing = null; // 開的是最新一筆
     restoreFoot = null;
     renderAll();
   }
   await refreshMeta();
+  // 焦點移到下一筆；沒有下一筆就上一筆；一筆都不剩就移到抽屜標題
+  const at = order.indexOf(id);
+  const rest = order.filter((x) => x !== id && persist.history.some((hh) => hh.id === x));
+  const nextId = order.slice(at + 1).find((x) => rest.includes(x)) ?? order.slice(0, at).reverse().find((x) => rest.includes(x));
+  if (drawerEl().open) ((nextId && $(`[data-open-record="${CSS.escape(nextId)}"]`, drawerEl())) || $('#hist-title')).focus();
   toast('已刪除這筆紀錄');
 }
 
@@ -979,6 +1265,8 @@ function renderTech() {
     ['各資料表筆數', tc ? Object.entries(tc).map(([k, v]) => `${k} ${v}`).join('、') : '—', null, 'wide'],
     ['瀏覽器儲存用量', est ? (est.usage != null ? `已用 ${kb(est.usage)}／上限 ${kb(est.quota)}` : '讀不到') : '—'],
     ['目前代號組', persist.summary ? `第 ${persist.summary.setNo} 組（已發 ${persist.summary.currentCodes} 個）` : '—'],
+    ['代號組', persist.codeSets.length ? persist.codeSets.map((c) => `第 ${c.setNo} 組 ${timeLabel(c.createdAt)} 起`).join('、') : '—', null, 'wide'],
+    ['基準日讀不出來的紀錄', persist.mode === 'idb' ? (() => { const n = persist.history.filter((h) => !monthTitle(h.closingDate)).length; return n ? `有 ${n} 筆紀錄的基準日讀不出來` : '0 筆'; })() : '—', persist.history.some((h) => !monthTitle(h.closingDate)) ? 'warn' : null],
     ['這個分頁開著的紀錄', rec?.persisted ? `${rec.id}${rec.deleted ? '（已在另一個分頁刪除）' : ''}` : rec ? '沒有保存' : '—', rec?.deleted ? 'warn' : null, 'wide'],
     ['貼回還原紀錄回看不一致', `${persist.replayMismatch.length} 筆${persist.replayMismatch.length ? '（以存下的文字為準）' : ''}`, persist.replayMismatch.length ? 'warn' : 'ok'],
     ['localStorage 已有資料', localStorageEntries() ? `${localStorageEntries()} 筆（本網站不寫 localStorage，可能來自瀏覽器擴充功能）` : '0 筆', localStorageEntries() ? 'warn' : 'ok'],
@@ -1067,8 +1355,9 @@ function renderAll() {
   renderRestore(has ? s.restore : null);
   renderDecisions();
   renderNotices();
-  renderHistory();
+  renderViewing();
   renderSaved();
+  renderDrawer();
   renderSteps();
   renderTech();
 }
@@ -1114,7 +1403,7 @@ function bind() {
   });
 
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-copy-handoff],[data-download-handoff],[data-copy-restore],[data-goto-cust],[data-copy-old-handoff],[data-download-old-handoff],[data-copy-decision],[data-open-record],[data-delete-record],[data-dismiss-notice]');
+    const t = e.target.closest('[data-copy-handoff],[data-download-handoff],[data-copy-restore],[data-goto-cust],[data-copy-old-handoff],[data-download-old-handoff],[data-copy-decision],[data-dismiss-notice],[data-reset-codes],[data-back-latest]');
     if (!t) return;
     const copied = (ok) => toast(ok ? '已複製還原後文字' : '這個瀏覽器擋住了一鍵複製，請自己選取還原後的文字再複製', ok ? 'ok' : 'warn');
     if (t.matches('[data-copy-handoff]')) onCopyHandoff();
@@ -1128,8 +1417,8 @@ function bind() {
     else if (t.matches('[data-copy-decision]')) {
       const d = persist.decisions[Number(t.dataset.copyDecision)];
       if (d) copyText(d.restoredText).then(copied);
-    } else if (t.matches('[data-open-record]')) onOpenRecord(t.dataset.openRecord);
-    else if (t.matches('[data-delete-record]')) onDeleteRecord(t.dataset.deleteRecord);
+    } else if (t.matches('[data-reset-codes]')) onResetCodes();
+    else if (t.matches('[data-back-latest]')) onBackToLatest();
     else if (t.matches('[data-dismiss-notice]')) {
       persist.notices = persist.notices.filter((n) => n.id !== t.dataset.dismissNotice);
       renderNotices();
@@ -1144,10 +1433,52 @@ function bind() {
   reply.addEventListener('input', updateReplyCount);
   $('[data-restore]').addEventListener('click', onRestore);
 
-  $('[data-reset-codes]').addEventListener('click', onResetCodes);
-  $('[data-saved-info]').addEventListener('click', () => toast(STORE_MESSAGES.storageNote));
+  bindDrawer();
 
   $('[data-tech]').addEventListener('toggle', () => { renderTech(); if ($('[data-tech]').open) refreshTechNumbers(); });
+}
+
+/** 抽屜的事件（v2.6 第三、五節） */
+function bindDrawer() {
+  const d = drawerEl();
+  $('[data-hist-open]').addEventListener('click', openDrawer);
+  $('[data-drawer-close]').addEventListener('click', () => closeDrawer());
+  d.addEventListener('close', onDrawerClosed);
+  // Esc：「⋯」選單開著時先關選單、焦點回「⋯」；沒開就關抽屜、焦點回頂列按鈕
+  d.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (drawerUi.menuFor) closeMenu({ focusBtn: true }); else closeDrawer();
+    } else if (e.key === 'Tab') {
+      trapTab(e);
+    }
+  });
+  // 有些瀏覽器的 Esc 不經過 keydown 就直接要求關閉：一樣處理
+  d.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    if (drawerUi.menuFor) closeMenu({ focusBtn: true }); else closeDrawer();
+  });
+  d.addEventListener('click', (e) => {
+    if (e.target === d) { closeDrawer(); return; } // 點遮罩
+    const t = e.target.closest('[data-more],[data-delete-record],[data-open-record],[data-open-decisions],[data-goto-upload]');
+    if (!e.target.closest('.rec-more')) closeMenu();
+    if (!t) return;
+    if (t.matches('[data-more]')) {
+      if (drawerUi.menuFor === t.dataset.more) closeMenu({ focusBtn: true }); else openMenu(t.dataset.more);
+    } else if (t.matches('[data-delete-record]')) {
+      closeMenu();
+      onDeleteRecord(t.dataset.deleteRecord);
+    } else if (t.matches('[data-open-record]')) onOpenRecord(t.dataset.openRecord);
+    else if (t.matches('[data-open-decisions]')) onOpenRecord(t.dataset.openDecisions, 'decisions');
+    else if (t.matches('[data-goto-upload]')) {
+      closeDrawer({ returnFocus: false }).then(() => {
+        const zone = $('[data-dropzone]');
+        zone.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'center' });
+        zone.focus({ preventScroll: true });
+      });
+    }
+  });
 }
 
 /** 改基準日（5-5）：全部重算，代號不變，存進這筆紀錄 */

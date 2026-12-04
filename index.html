@@ -17,17 +17,19 @@
         <span class="brand-txt"><span class="brand-t">月結交接包</span><span class="brand-s">ERP 訂單明細 · 本機處理工具</span></span>
       </div>
 
-      <div class="status" role="status" aria-live="polite" aria-label="安全狀態">
+      <div class="status status-net" role="group" aria-label="安全狀態">
         <span class="status-item status-local"><span class="led" aria-hidden="true"></span><span>本機處理</span></span>
         <span class="status-item"><span class="status-l">對外連線</span><b class="status-v" data-live="outbound">0</b><span class="status-u">次</span></span>
-        <span class="status-item status-saved" data-saved-wrap>
-          <button type="button" class="status-saved" data-saved-info aria-describedby="saved-note">
-            <span class="status-l lbl-full">這台電腦已保存</span><span class="status-l lbl-short" aria-hidden="true">已存</span><b class="status-v" data-live="uploads">—</b><span class="status-u">筆<span class="lbl-full">紀錄</span></span><span class="status-sep" aria-hidden="true">｜</span><span class="status-l"><span class="lbl-full">目前</span>代號</span><b class="status-v" data-live="codes">—</b><span class="status-u">個</span>
-          </button>
-          <span class="status-memory" data-memory-top hidden>這次不會保存</span>
-          <button type="button" class="status-reset" data-reset-codes hidden>重置代號</button>
-          <span class="sr-only" id="saved-note" data-saved-note></span>
-        </span>
+      </div>
+      <p class="bar-current" data-current aria-live="polite">目前：還沒有檔案，請先上傳</p>
+      <div class="status status-store" role="group" aria-label="保存">
+        <button type="button" class="status-item hist-btn" data-hist-open aria-haspopup="dialog" aria-expanded="false" aria-controls="hist-drawer">
+          <span class="hist-btn-l" data-hist-saved><span class="status-l">已保存</span><b class="status-v" data-live="uploads">—</b><span class="status-u">筆<span class="lbl-full">紀錄</span></span></span>
+          <span class="hist-btn-l status-memory" data-hist-memory hidden>這次不會保存</span>
+          <span class="hist-chev" aria-hidden="true"></span>
+        </button>
+        <span class="status-item status-codes" data-codes-top hidden><span class="status-l">目前代號</span><b class="status-v" data-live="codes">—</b><span class="status-u">個</span></span>
+        <span class="status-item status-reset-wrap" data-reset-top hidden><button type="button" class="status-reset" data-reset-codes>重置代號</button></span>
       </div>
     </div>
   </header>
@@ -58,6 +60,7 @@
     </nav>
 
     <main class="main">
+      <div data-slot="viewing"></div>
       <!-- 壹 上傳 -->
       <section id="sec-upload" class="sec reveal" aria-labelledby="up-h">
         <div class="sec-head">
@@ -73,7 +76,6 @@
           </span>
         </label>
         <div data-slot="notices"></div>
-        <div data-slot="history"></div>
         <div class="file-result" data-slot="file" hidden></div>
       </section>
 
@@ -129,7 +131,7 @@
           </div>
         </div>
         <div data-slot="restore"></div>
-        <div data-slot="decisions"></div>
+        <div data-slot="decisions" id="decisions"></div>
       </section>
 
       <footer class="foot">
@@ -143,6 +145,17 @@
       </footer>
     </main>
   </div>
+
+  <!-- 歷史紀錄抽屜（v2.6） -->
+  <dialog class="drawer" id="hist-drawer" data-drawer aria-modal="true" aria-labelledby="hist-title">
+    <div class="drawer-in">
+      <div class="drawer-head">
+        <h2 class="drawer-title" id="hist-title" tabindex="-1">歷史紀錄</h2>
+        <button type="button" class="drawer-x" data-drawer-close>關閉</button>
+      </div>
+      <div class="drawer-body" data-slot="drawer"></div>
+    </div>
+  </dialog>
 
   <dialog class="confirm" data-confirm>
     <form method="dialog">
