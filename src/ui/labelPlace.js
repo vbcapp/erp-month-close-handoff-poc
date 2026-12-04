@@ -8,8 +8,10 @@
 //      名稱和泡泡左右只隔約 NEAR_GAP_PX（螢幕 px），所以第 0 行是緊貼、不畫引線。
 //   2. 近處都放不下（第十七輪補測二的總控裁定）：把同一區內的所有位置（左右每隔 2、上下每隔 1）都列出來
 //      （上下左右、斜角、泡泡正上方／正下方置中都包括），取離泡泡最近、不壓任何泡泡的合格位置。
-//   3. 還是沒有：近處允許壓到別的泡泡（名稱有白邊）。再不行就不標
-//      （呼叫端在圖下寫「另有 N 家名稱放不下，請看數字表格。」）。
+//   3. 還是沒有：近處允許壓到別的泡泡（名稱有白邊）。
+//   4. 再不行（第十七輪補測五的總控裁定）：回頭挪動同一區已擺好的「其中一個」名稱（只挪一層），換到它自己的
+//      其他合格位置，讓放不下的這家也有位置；全部照樣要符合上面的規則，標出的家數變多才採用，一樣多就維持原本擺法。
+//      還是不行就不標（呼叫端在圖下寫「另有 N 家名稱放不下，請看數字表格。」）。
 //   引線（12/4 規格官裁定，規格 1-3 #30、P7）：畫不畫只看距離——名稱框到泡泡邊緣的最短距離
 //   < LEADER_MIN_PX（6px）不畫（視同緊貼），≥ 6px 一定畫，從泡泡邊緣連到名稱框邊緣，和放在哪一步無關。
 //   要畫引線的位置，引線不能穿過其他名稱（也不穿過象限名稱等一定要避開的字），新的名稱也不蓋在已畫的引線上。
@@ -90,78 +92,129 @@ export function attachLeader(lb, it, textW, minLeader = LEADER_MIN_PX) {
  * @param {{ hard?: any[], soft?: any[], frame: {x0:number,x1:number,y0:number,y1:number}, width: (text: string) => number, unit?: number }} o
  *   hard：一定要避開（象限名稱、0 線下灰字）；soft：泡泡（{cx, cy, r} 照圓算，或外框）；
  *   width：名稱的字寬（畫面上量得到時給實量值，擺放外框＝實際字框左右各加 1，引線判斷才和畫出來的一樣）；region：該泡泡所在的區（沒給就是整個 frame）；
- *   unit：每 1 螢幕 px 等於幾個圖座標單位（沒給當 1）
+ *   unit：每 1 螢幕 px 等於幾個圖座標單位（沒給當 1）；move：放不下時要不要回頭挪動（測試用，預設要）
  * @returns {{ placed: { key: string, text: string, x: number, y: number, box: any, lines: number, leader: any }[], skipped: string[] }}
  */
-export function placeLabels(items, { hard = [], soft = [], frame, width, unit = 1 }) {
+export function placeLabels(items, { hard = [], soft = [], frame, width, unit = 1, move = true }) {
   const GAP = Math.max(0, NEAR_GAP_PX * unit - PAD); // 外框和泡泡的間隔；字再往內 PAD，所以字和泡泡隔 NEAR_GAP_PX
   const minLeader = LEADER_MIN_PX * unit;
-  const placed = [];
-  const skipped = [];
-  for (const it of items) {
+
+  // 每個名稱的外框寬度、所在區、近處候選、遠處候選（遠處只和泡泡位置有關，算一次就留著）
+  const preps = new Map();
+  const prep = (it) => {
+    let P = preps.get(it);
+    if (P) return P;
     const w = width(it.text) + PAD * 2;
     const reg = it.region
       ? { x0: Math.max(frame.x0, it.region.x0 + 2), x1: Math.min(frame.x1, it.region.x1 - 2), y0: Math.max(frame.y0, it.region.y0 + 2), y1: Math.min(frame.y1, it.region.y1 - 2) }
       : frame;
-    const box = (side, k, dx = 0) => {
+    const box = (side, k) => {
       const y = it.cy + 4 + k * LABEL_LINE;
-      const x0 = side === 'r' ? it.cx + it.r + GAP + dx : it.cx - it.r - GAP - w - dx;
-      return { x0, x1: x0 + w, y0: y - ASC, y1: y + DESC, y, side, k, dx };
+      const x0 = side === 'r' ? it.cx + it.r + GAP : it.cx - it.r - GAP - w;
+      return { x0, x1: x0 + w, y0: y - ASC, y1: y + DESC, y, side, k };
     };
-    const leaders = placed.filter((p) => p.leader).map((p) => p.leader);
-    const free = (b, avoidSoft) => inside(b, reg)
-      && !placed.some((p) => overlaps(b, p.box)) && !hard.some((h) => overlaps(b, h))
-      && !leaders.some((l) => segmentHitsBox({ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }, b))
-      && (!avoidSoft || !soft.some((s) => hitsSoft(b, s)));
-
-    // 這個位置要不要引線：用「字靠泡泡那一邊」（外框往內 PAD）量到泡泡邊緣的距離；要的話引線不能穿過名稱和一定要避開的字
-    const leaderFor = (b) => {
-      const t = { x0: b.x0 + PAD, x1: b.x1 - PAD, y0: b.y0, y1: b.y1 };
-      if (gapToBubble(t, it) < minLeader - 1e-9) return { ok: true, leader: null };
-      const l = leaderOf(t, it);
-      const seg = [{ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }];
-      return { ok: !placed.some((p) => segmentHitsBox(...seg, p.box)) && !hard.some((h) => segmentHitsBox(...seg, h)), leader: l };
-    };
-    const pick = (cands, avoidSoft) => {
-      for (const b of cands) {
-        if (!free(b, avoidSoft)) continue;
-        const f = leaderFor(b);
-        if (f.ok) return { b, leader: f.leader };
-      }
-      return null;
-    };
-
-    // 1. 近處（規格順序；先不壓到任何泡泡）
+    // 1. 近處（規格順序）
     const near = [];
     for (const k of [0, 1, 2, 3]) near.push(box('r', k));
     for (const k of [0, 1, 2, 3]) near.push(box('l', k));
     for (const k of [-1, -2, -3]) near.push(box('r', k), box('l', k));
-    let got = pick(near, true);
-
-    // 2. 遠處：在同一區內把所有位置（上下左右、斜角、泡泡正上方／正下方置中…）都列出來，
-    //    離泡泡最近的先試；名稱框不壓任何泡泡（自己的也不壓，至少隔 MIN_GAP）
-    if (!got) {
-      const far = [];
+    // 2. 遠處：同一區內所有位置（上下左右、斜角、泡泡正上方／正下方置中…），離泡泡最近的先試；至少隔 MIN_GAP
+    let farList = null;
+    const far = () => {
+      if (farList) return farList;
+      const list = [];
       for (let y0 = reg.y0; y0 + ASC + DESC <= reg.y1 + 1e-9; y0 += 1) {
         for (let x0 = reg.x0; x0 + w <= reg.x1 + 1e-9; x0 += FAR_STEP) {
           const b = { x0, x1: x0 + w, y0, y1: y0 + ASC + DESC, y: y0 + ASC, k: Math.round((y0 + ASC - (it.cy + 4)) / LABEL_LINE) };
-          const nx = Math.min(Math.max(it.cx, b.x0), b.x1); const ny = Math.min(Math.max(it.cy, b.y0), b.y1);
-          const d = Math.hypot(nx - it.cx, ny - it.cy) - it.r;
+          const d = gapToBubble(b, it);
           if (d < MIN_GAP) continue;
-          far.push({ b, d, c: Math.hypot((b.x0 + b.x1) / 2 - it.cx, (b.y0 + b.y1) / 2 - it.cy) });
+          list.push({ b, d, c: Math.hypot((b.x0 + b.x1) / 2 - it.cx, (b.y0 + b.y1) / 2 - it.cy) });
         }
       }
-      far.sort((p, q) => p.d - q.d || p.c - q.c);
-      got = pick(far.map((f) => f.b), true);
-    }
+      list.sort((p, q) => p.d - q.d || p.c - q.c);
+      farList = list.map((f) => f.b);
+      return farList;
+    };
+    P = { reg, near, far };
+    preps.set(it, P);
+    return P;
+  };
 
-    // 近處、遠處都找不到不壓泡泡的位置：近處允許壓到別的泡泡（名稱有白邊，看得清楚；自己的泡泡不會壓到）
-    if (!got) got = pick(near, false);
-
-    // 3. 同一區內放不下：不標
-    if (!got) { skipped.push(it.key); continue; }
-    const hit = got.b;
-    placed.push({ key: it.key, text: it.text, x: hit.x0 + PAD, y: hit.y, lines: Math.abs(hit.k), box: { x0: hit.x0, x1: hit.x1, y0: hit.y0, y1: hit.y1 }, leader: got.leader });
+  // 這個位置在「已擺好的名稱 placed」之下合不合格：不合格回 undefined；合格回引線（不要引線時是 null）
+  const legal = (it, reg, b, avoidSoft, placed) => {
+    if (!inside(b, reg) || placed.some((p) => overlaps(b, p.b)) || hard.some((h) => overlaps(b, h))) return undefined;
+    if (placed.some((p) => p.leader && segmentHitsBox({ x: p.leader.x1, y: p.leader.y1 }, { x: p.leader.x2, y: p.leader.y2 }, b))) return undefined;
+    if (avoidSoft && soft.some((s) => hitsSoft(b, s))) return undefined;
+    // 要不要引線：用「字靠泡泡那一邊」（外框往內 PAD）量到泡泡邊緣的距離；要的話引線不能穿過名稱和一定要避開的字
+    const t = { x0: b.x0 + PAD, x1: b.x1 - PAD, y0: b.y0, y1: b.y1 };
+    if (gapToBubble(t, it) < minLeader - 1e-9) return null;
+    const l = leaderOf(t, it);
+    const p1 = { x: l.x1, y: l.y1 }; const p2 = { x: l.x2, y: l.y2 };
+    if (placed.some((p) => segmentHitsBox(p1, p2, p.b)) || hard.some((h) => segmentHitsBox(p1, p2, h))) return undefined;
+    return l;
+  };
+  // 依序列出合格位置：近處（不壓泡泡）→ 遠處 → 近處（允許壓到別的泡泡，名稱有白邊）
+  function* spots(it, placed) {
+    const { reg, near, far } = prep(it);
+    for (const b of near) { const l = legal(it, reg, b, true, placed); if (l !== undefined) yield { it, b, leader: l }; }
+    for (const b of far()) { const l = legal(it, reg, b, true, placed); if (l !== undefined) yield { it, b, leader: l }; }
+    for (const b of near) { const l = legal(it, reg, b, false, placed); if (l !== undefined) yield { it, b, leader: l }; }
   }
-  return { placed, skipped };
+  const first = (g) => { for (const s of g) return s; return null; };
+  // 兩個名稱擺在一起合不合：外框不重疊、各自的引線不穿過對方的名稱
+  const seg = (l) => [{ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }];
+  const compatible = (s, t) => !overlaps(s.b, t.b)
+    && !(s.leader && segmentHitsBox(...seg(s.leader), t.b)) && !(t.leader && segmentHitsBox(...seg(t.leader), s.b));
+  const sameRegion = (a, b) => (!a.region && !b.region)
+    || (a.region && b.region && a.region.x0 === b.region.x0 && a.region.x1 === b.region.x1 && a.region.y0 === b.region.y0 && a.region.y1 === b.region.y1);
+  const greedyCount = (from, placed) => {
+    const arr = placed.slice(); let n = 0;
+    for (let i = from; i < items.length; i += 1) { const g = first(spots(items[i], arr)); if (g) { arr.push(g); n += 1; } }
+    return n;
+  };
+
+  // 回頭挪動一層（第十七輪補測五的總控裁定）：it 放不下時，試著把同一區已擺好的「其中一個」名稱換到它自己的其他合格位置
+  // （照它自己的順序由近到遠試），讓 it 也有合格位置；挪了之後後面的名稱照舊一路擺，標出的家數要變多才採用。
+  const tryMove = (i, placed) => {
+    const it = items[i];
+    const base = greedyCount(i + 1, placed);
+    for (let j = 0; j < placed.length; j += 1) {
+      const cur = placed[j];
+      if (!sameRegion(cur.it, it)) continue;
+      const others = placed.filter((_, x) => x !== j);
+      const forIt = [...spots(it, others)]; // 拿掉 j 以後 it 的合格位置（照 it 自己的順序）
+      if (!forIt.length) continue;
+      for (const s of spots(cur.it, others)) {
+        if (s.b.x0 === cur.b.x0 && s.b.y0 === cur.b.y0) continue; // 原位置就是擋住的那個
+        const t = forIt.find((c) => compatible(s, c));
+        if (!t) continue;
+        const next = placed.slice(); next[j] = s; next.push(t);
+        if (1 + greedyCount(i + 1, next) > base) return next;
+        break; // 這一個名稱挪了反而讓後面的放不下：換下一個名稱試
+      }
+    }
+    return null;
+  };
+
+  const run = (allowMove) => {
+    let placed = []; const skipped = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const got = first(spots(items[i], placed));
+      if (got) { placed.push(got); continue; }
+      const moved = allowMove ? tryMove(i, placed) : null;
+      if (moved) { placed = moved; continue; }
+      skipped.push(items[i].key); // 3. 同一區內放不下：不標
+    }
+    return { placed, skipped };
+  };
+
+  let res = run(false);
+  if (move && res.skipped.length) {
+    const moved = run(true);
+    if (moved.placed.length > res.placed.length) res = moved; // 標出的家數一樣時，維持原本的擺法
+  }
+  return {
+    placed: res.placed.map(({ it, b, leader }) => ({ key: it.key, text: it.text, x: b.x0 + PAD, y: b.y, lines: Math.abs(b.k), box: { x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1 }, leader })),
+    skipped: res.skipped,
+  };
 }

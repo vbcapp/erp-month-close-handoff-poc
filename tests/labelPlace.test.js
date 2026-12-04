@@ -385,3 +385,72 @@ test('泡泡照真正的圓算：名稱框只碰到泡泡外接正方形的角�
   assert.equal(hitsSoft(corner, { x0: 90, x1: 110, y0: 90, y1: 110 }), true);
   assert.equal(hitsSoft({ x0: 105, x1: 200, y0: 95, y1: 110 }, s), true);
 });
+
+// ── 第十七輪補測五：同一區有名稱放不下時，回頭挪動一個已擺好的名稱（只挪一層）──────────────────────────
+// 「優先處理」：中位數線 x＝350、5 點線 y＝150。兩家泡泡都壓在 5 點線上；上面一大塊、A 正上方、A 右邊都被別的字擋住。
+const moveCase = (bText = '測試寅卯精密… C-BB') => {
+  const unit = 720 / 1070; // 1440 寬
+  const region = { x0: 350, x1: 644, y0: 30, y1: 150 };
+  const A = { key: 'A', text: '測試子丑電機… C-AA', cx: 520, cy: 150, r: 8, region }; // 影響金額較大，先擺
+  const B = { key: 'B', text: bText, cx: 372, cy: 150, r: 8, region }; // 左邊是中位數線、下面是別的象限，只能往上
+  const hard = [{ x0: 352, x1: 642, y0: 32, y1: 100 }, { x0: 530, x1: 642, y0: 100, y1: 148 }, { x0: 510, x1: 530, y0: 100, y1: 138 }];
+  const soft = [A, B].map((p) => ({ cx: p.cx, cy: p.cy, r: p.r }));
+  return { unit, items: [A, B], hard, soft };
+};
+
+test('兩家都壓在 5 點線上：先擺的名稱蓋住後擺那家，回頭挪動先擺的，兩家都標得出來', () => {
+  const { unit, items, hard, soft } = moveCase();
+  // 不挪動（原本一路往下排）：A 放在自己泡泡左上方、帶約 8.7px 引線，名稱框剛好在 B 泡泡正上方；B 往上的引線一定穿過 A，所以不標
+  const greedy = placeLabels(items, { frame, width, hard, soft, unit, move: false });
+  assert.deepEqual(greedy.skipped, ['B']);
+  const a0 = greedy.placed[0];
+  assert.ok(a0.box.x0 <= 372 && a0.box.x1 >= 372 && a0.box.y1 <= 150 - 8, 'A 的名稱蓋在 B 泡泡正上方');
+  assert.ok(a0.leader && Math.hypot(a0.leader.x2 - a0.leader.x1, a0.leader.y2 - a0.leader.y1) / unit < 10, 'A 帶一條短引線');
+  // 挪動一層：A 換到自己的其他合格位置，B 也標得出來
+  const res = placeLabels(items, { frame, width, hard, soft, unit });
+  assert.deepEqual(res.skipped, []);
+  assert.deepEqual(res.placed.map((l) => l.key), ['A', 'B'], '順序不變（A 先）');
+  check(items, res, unit);
+  const [la, lb] = res.placed;
+  assert.ok(la.leader, 'A 挪遠了，要有引線');
+  assert.ok(lb.box.x0 <= 372 && lb.box.x1 >= 372 && lb.box.y1 <= 150 - 8, 'B 放在自己泡泡正上方');
+  assert.equal(segmentHitsBox({ x: la.leader.x1, y: la.leader.y1 }, { x: la.leader.x2, y: la.leader.y2 }, lb.box), false, 'A 的引線不穿過 B');
+  res.placed.filter((l) => l.leader).forEach((l) => hard.forEach((h) => assert.equal(segmentHitsBox({ x: l.leader.x1, y: l.leader.y1 }, { x: l.leader.x2, y: l.leader.y2 }, h), false)));
+  for (const l of res.placed) { // 畫出來的引線和擺放時檢查的同一條
+    const it = items.find((x) => x.key === l.key);
+    assert.deepEqual(attachLeader(l, it, l.box.x1 - l.box.x0 - 2, LEADER_MIN_PX * unit).leader, l.leader);
+  }
+  assertNoMissedSpot(items, res, { hard, soft, unit });
+});
+
+test('挪了也放不下（標出家數一樣）：維持原本的擺法', () => {
+  const { unit, items, hard, soft } = moveCase('測試寅卯精密機械工業股份有限公司測試寅卯精密… C-BB'); // B 的名稱比整區還寬
+  const greedy = placeLabels(items, { frame, width, hard, soft, unit, move: false });
+  const res = placeLabels(items, { frame, width, hard, soft, unit });
+  assert.deepEqual(res, greedy);
+  assert.deepEqual(res.skipped, ['B']);
+});
+
+test('隨機 300 組（三種圖寬）：沒卡住時和原本擺法完全一樣；卡住時只有標得更多才換，前面已標的不會被拿掉', () => {
+  let seed = 31; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  let gained = 0;
+  for (let t = 0; t < 300; t += 1) {
+    const unit = [720 / 1070, 720 / 918, 720 / 730][t % 3];
+    const items = Array.from({ length: 2 + Math.floor(rnd() * 10) }, (_, i) => {
+      const cx = 70 + rnd() * 560; const cy = 40 + rnd() * 300 * (t % 3 ? 0.35 : 1);
+      return { key: `m${i}`, text: `${'測試申酉虛構公司'.slice(0, 2 + Math.floor(rnd() * 6))}… C-${i}`, cx, cy, r: (4 + rnd() * 14) * unit, region: regionOf(cx, cy) };
+    });
+    const soft = items.map((p) => ({ cx: p.cx, cy: p.cy, r: p.r }));
+    const greedy = placeLabels(items, { frame, width, soft, unit, move: false });
+    const res = placeLabels(items, { frame, width, soft, unit });
+    check(items, res, unit);
+    assertNoMissedSpot(items, res, { soft, unit });
+    if (!greedy.skipped.length) { assert.deepEqual(res, greedy, `第 ${t} 組沒卡住卻換了擺法`); continue; }
+    if (JSON.stringify(res) === JSON.stringify(greedy)) continue;
+    gained += 1;
+    assert.ok(res.placed.length > greedy.placed.length, `第 ${t} 組換了擺法卻沒有多標`);
+    const firstSkip = items.findIndex((x) => greedy.skipped.includes(x.key));
+    items.slice(0, firstSkip).forEach((x) => assert.ok(res.placed.some((l) => l.key === x.key), `第 ${t} 組 ${x.key} 被拿掉`));
+  }
+  assert.ok(gained > 5, `挪動有用上（${gained} 組）`);
+});
