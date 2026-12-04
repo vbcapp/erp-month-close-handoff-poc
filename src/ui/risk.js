@@ -196,12 +196,12 @@ export function riskBlock(ctx) {
       y0: p.up ? T : p.drop >= 0 ? yD : y0, y1: p.up ? yD : p.drop >= 0 ? y0 : T + PH,
     },
     }));
-  const layout = (items, k) => placeLabels(items,
+  const layout = (items, k, width) => placeLabels(items,
     {
       hard: hardBoxes,
-      soft: q.plotted.map((p) => { const rr = radius(p) * k; const cx = xs(p.revenue); const cy = ys(p.drop); return { x0: cx - rr, x1: cx + rr, y0: cy - rr, y1: cy + rr }; }),
+      soft: q.plotted.map((p) => ({ cx: xs(p.revenue), cy: ys(p.drop), r: radius(p) * k })), // 泡泡照真正的圓算
       frame: { x0: L + 2, x1: L + PW - 2, y0: T + 2, y1: T + PH - 2 },
-      width: labelW,
+      width,
       unit: k, // 每 1 螢幕 px 等於幾個圖座標單位
     });
   const nameLayer = svg('g', { class: 'rk-names', ...hide });
@@ -211,7 +211,19 @@ export function riskBlock(ctx) {
   const drawNames = (k) => {
     drawnK = k;
     const items = itemsAt(k);
-    const { placed: labels, skipped: unlabeled } = layout(items, k);
+    // 圖已經在畫面上時，先把每個名稱寫一次、量實際字寬（getComputedTextLength），用實量值擺放：
+    // 擺放外框＝實際字框，判斷「引線穿不穿過別的名稱」時用的就是實際畫出來的字和線（補測四）。量不到才用估計值。
+    const measuredW = new Map();
+    if (chart.isConnected) {
+      for (const it of items) {
+        const probe = svg('text', { class: 'rk-name' }, it.text);
+        nameLayer.append(probe);
+        try { const w = probe.getComputedTextLength(); if (w > 0) measuredW.set(it.text, w); } catch { /* 量不到就用估計值 */ }
+        probe.remove();
+      }
+    }
+    const width = (s) => measuredW.get(s) ?? labelW(s);
+    const { placed: labels, skipped: unlabeled } = layout(items, k, width);
     const lines = svg('g', {}); const texts = svg('g', {});
     nameLayer.replaceChildren(lines, texts);
     // 先照擺放位置寫字、量實際字寬，再讓字靠泡泡那一邊對齊；實際字框到泡泡邊緣 ≥ 6px 才畫引線（attachLeader）

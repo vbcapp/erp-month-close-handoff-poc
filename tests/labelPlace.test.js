@@ -2,7 +2,7 @@
 // 名稱之間不互疊、留在泡泡所在的同一區、錯開超過 3 行一定有引線、引線不穿過其他名稱、放不下就不標。名稱全部是自製的虛構名稱。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { placeLabels, attachLeader, overlaps, segmentHitsBox, leaderOf, gapToBubble, NEAR_LINES, FAR_STEP, MIN_GAP, LABEL_H, LEADER_MIN_PX } from '../src/ui/labelPlace.js';
+import { placeLabels, attachLeader, overlaps, segmentHitsBox, leaderOf, gapToBubble, hitsSoft, NEAR_LINES, FAR_STEP, MIN_GAP, LABEL_H, LEADER_MIN_PX } from '../src/ui/labelPlace.js';
 
 // 字靠泡泡那一邊時的字框（外框左右各往內 1）
 const textBox = (b) => ({ x0: b.x0 + 1, x1: b.x1 - 1, y0: b.y0, y1: b.y1 });
@@ -37,7 +37,7 @@ function check(items, res, unit = 1) {
  * 不出框、不跨線、不壓任何名稱／一定要避開的字／泡泡、不蓋在引線上、離自己的泡泡至少 MIN_GAP、引線不穿過名稱和一定要避開的字。
  * 找到就是漏標。（逐格的點都在擺放時會試的格子上，所以不會誤判。）
  */
-function assertNoMissedSpot(items, res, { hard = [], soft = [], frame: fr = frame }) {
+function assertNoMissedSpot(items, res, { hard = [], soft = [], frame: fr = frame, unit = 1 }) {
   const leaders = res.placed.filter((l) => l.leader).map((l) => [{ x: l.leader.x1, y: l.leader.y1 }, { x: l.leader.x2, y: l.leader.y2 }]);
   for (const key of res.skipped) {
     const it = items.find((x) => x.key === key);
@@ -49,9 +49,9 @@ function assertNoMissedSpot(items, res, { hard = [], soft = [], frame: fr = fram
         const b = { x0, x1: x0 + w, y0, y1: y0 + LABEL_H };
         const nx = Math.min(Math.max(it.cx, b.x0), b.x1); const ny = Math.min(Math.max(it.cy, b.y0), b.y1);
         if (Math.hypot(nx - it.cx, ny - it.cy) - it.r < MIN_GAP) continue;
-        if (res.placed.some((l) => overlaps(b, l.box)) || hard.some((h) => overlaps(b, h)) || soft.some((s) => overlaps(b, s))) continue;
+        if (res.placed.some((l) => overlaps(b, l.box)) || hard.some((h) => overlaps(b, h)) || soft.some((s) => hitsSoft(b, s))) continue;
         if (leaders.some(([p, q]) => segmentHitsBox(p, q, b))) continue;
-        if (gapToBubble(textBox(b), it) >= LEADER_MIN_PX) { // 要畫引線的位置，引線不能穿過名稱和一定要避開的字
+        if (gapToBubble(textBox(b), it) >= LEADER_MIN_PX * unit) { // 要畫引線的位置，引線不能穿過名稱和一定要避開的字
           const l = leaderOf(textBox(b), it); const p = { x: l.x1, y: l.y1 }; const q = { x: l.x2, y: l.y2 };
           if (res.placed.some((o) => segmentHitsBox(p, q, o.box)) || hard.some((h) => segmentHitsBox(p, q, h))) continue;
         }
@@ -325,4 +325,63 @@ test('隨機 200 組（1440 寬的換算）：引線只看距離、不互疊、�
     const res = placeLabels(items, { frame, width, soft: items.map(bubble), unit });
     check(items, res, unit);
   }
+});
+
+// ── 補測四：泡泡壓在 5 點線上、正上方有空位、旁邊有別的名稱 ─────────────────────────────
+test('「優先處理」泡泡剛好壓在 5 點線上，近處都不行：放到上面空位、畫引線，引線從旁邊名稱左邊經過不碰到', () => {
+  const unit = 720 / 1070; // 1440 寬
+  const reg = { x0: 350, x1: 644, y0: 30, y1: 150 }; // 優先處理：中位數線 x＝350、5 點線 y＝150
+  const A = { key: 'A', text: '測試巳精密… C-AA', cx: 420, cy: 150, r: 10, region: reg }; // 剛好下降 5.0 點：壓在 5 點線上
+  // 旁邊那家先放：泡泡在右邊、名稱放在它左邊（字靠右），字的左緣在 A 泡泡中心右邊 2.5
+  const wB = width('測試午貿易… C-BB');
+  const B = { key: 'B', text: '測試午貿易… C-BB', cx: 422.5 + wB + 1 + (3 * unit - 1) + 6, cy: 125, r: 6, region: reg };
+  // A 左邊近處、B 名稱和 5 點線之間都被別的字擋住（只剩 B 名稱上面的空位，引線要從兩塊字中間垂直往上）
+  const hard = [{ x0: 352, x1: 418, y0: 100, y1: 148 }, { x0: 424, x1: 644, y0: 132.5, y1: 148 }];
+  const soft = [A, B].map((p) => ({ cx: p.cx, cy: p.cy, r: p.r })); // 泡泡照圓算
+  const res = placeLabels([B, A], { frame, width, hard, soft, unit });
+  check([B, A], res, unit);
+  const lb = res.placed.find((l) => l.key === 'B');
+  assert.ok(Math.abs(lb.box.x0 + 1 - 422.5) < 1e-6, 'B 的字左緣在 A 中心右邊 2.5');
+  const la = res.placed.find((l) => l.key === 'A');
+  assert.ok(la, 'A 同一區有空位，一定要標（不能多算進「放不下」）');
+  assert.ok(la.leader, '離泡泡超過 6px，要有引線');
+  assert.ok(la.box.y1 <= 148 && la.box.x0 >= 352, '留在優先處理那一區');
+  const seg = [{ x: la.leader.x1, y: la.leader.y1 }, { x: la.leader.x2, y: la.leader.y2 }];
+  assert.equal(segmentHitsBox(...seg, lb.box), false, '引線不穿過旁邊的名稱');
+  hard.forEach((h) => assert.equal(segmentHitsBox(...seg, h), false));
+  assert.ok(la.box.y1 <= lb.box.y0, '放在 B 名稱上面');
+  // 畫的時候（實量字寬＝擺放字寬）接出來的引線，和擺放時檢查過的是同一條
+  const fit = attachLeader(la, A, la.box.x1 - la.box.x0 - 2, LEADER_MIN_PX * unit);
+  assert.deepEqual(fit.leader, la.leader);
+  assertNoMissedSpot([B, A], res, { hard, soft, unit });
+});
+
+test('擺放時檢查的引線＝畫出來的引線（字寬照實量時，左、右、上、下都一樣）', () => {
+  const unit = 720 / 918; // 1280 寬
+  let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  let n = 0;
+  for (let t = 0; t < 120; t += 1) {
+    const items = Array.from({ length: 2 + Math.floor(rnd() * 8) }, (_, i) => {
+      const cx = 70 + rnd() * 560; const cy = 40 + rnd() * 300 * (t % 2 ? 0.3 : 1);
+      return { key: `z${i}`, text: `${'測試未虛構公司'.slice(0, 2 + Math.floor(rnd() * 5))}… C-${i}`, cx, cy, r: (4 + rnd() * 14) * unit, region: regionOf(cx, cy) };
+    });
+    const soft = items.map((p) => ({ cx: p.cx, cy: p.cy, r: p.r }));
+    const res = placeLabels(items, { frame, width, soft, unit });
+    check(items, res, unit);
+    for (const l of res.placed) {
+      const it = items.find((x) => x.key === l.key);
+      const fit = attachLeader(l, it, l.box.x1 - l.box.x0 - 2, LEADER_MIN_PX * unit);
+      assert.deepEqual(fit.leader, l.leader, `${l.key} 畫出來的引線和擺放時不同`);
+      if (l.leader) n += 1;
+    }
+  }
+  assert.ok(n > 20, '有足夠多帶引線的名稱');
+});
+
+test('泡泡照真正的圓算：名稱框只碰到泡泡外接正方形的角、沒碰到圓，不算壓到', () => {
+  const s = { cx: 100, cy: 100, r: 10 };
+  const corner = { x0: 108, x1: 200, y0: 108, y1: 122 }; // 角落 (108,108) 離圓心約 11.3 > 10
+  assert.equal(hitsSoft(corner, s), false);
+  assert.equal(hitsSoft(corner, { x0: 90, x1: 110, y0: 90, y1: 110 }), true);
+  assert.equal(hitsSoft({ x0: 105, x1: 200, y0: 95, y1: 110 }, s), true);
 });

@@ -43,6 +43,9 @@ export function segmentHitsBox(p, q, b) {
   return t1 - t0 > 1e-9;
 }
 
+/** 外框是否壓到泡泡：泡泡給 {cx, cy, r} 時照真正的圓算，給外框時照外框算 */
+export const hitsSoft = (b, s) => (s.r != null ? gapToBubble(b, s) < 0 : overlaps(b, s));
+
 /** 名稱框到泡泡邊緣的最短距離（框和泡泡重疊時是負的） */
 export function gapToBubble(box, it) {
   const nx = Math.min(Math.max(it.cx, box.x0), box.x1); const ny = Math.min(Math.max(it.cy, box.y0), box.y1);
@@ -85,7 +88,8 @@ export function attachLeader(lb, it, textW, minLeader = LEADER_MIN_PX) {
 /**
  * @param {{ key: string, text: string, cx: number, cy: number, r: number, region?: {x0:number,x1:number,y0:number,y1:number} }[]} items 依優先順序（先放的先搶位置）
  * @param {{ hard?: any[], soft?: any[], frame: {x0:number,x1:number,y0:number,y1:number}, width: (text: string) => number, unit?: number }} o
- *   hard：一定要避開（象限名稱、0 線下灰字）；soft：盡量避開（泡泡）；region：該泡泡所在的區（沒給就是整個 frame）；
+ *   hard：一定要避開（象限名稱、0 線下灰字）；soft：泡泡（{cx, cy, r} 照圓算，或外框）；
+ *   width：名稱的字寬（畫面上量得到時給實量值，擺放外框＝實際字框左右各加 1，引線判斷才和畫出來的一樣）；region：該泡泡所在的區（沒給就是整個 frame）；
  *   unit：每 1 螢幕 px 等於幾個圖座標單位（沒給當 1）
  * @returns {{ placed: { key: string, text: string, x: number, y: number, box: any, lines: number, leader: any }[], skipped: string[] }}
  */
@@ -108,7 +112,7 @@ export function placeLabels(items, { hard = [], soft = [], frame, width, unit = 
     const free = (b, avoidSoft) => inside(b, reg)
       && !placed.some((p) => overlaps(b, p.box)) && !hard.some((h) => overlaps(b, h))
       && !leaders.some((l) => segmentHitsBox({ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }, b))
-      && (!avoidSoft || !soft.some((s) => overlaps(b, s)));
+      && (!avoidSoft || !soft.some((s) => hitsSoft(b, s)));
 
     // 這個位置要不要引線：用「字靠泡泡那一邊」（外框往內 PAD）量到泡泡邊緣的距離；要的話引線不能穿過名稱和一定要避開的字
     const leaderFor = (b) => {
