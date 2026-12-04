@@ -125,7 +125,7 @@ export function riskBlock(ctx) {
     svg('rect', { class: 'rk-below0', x: L, y: y0, width: PW, height: r2(T + PH - y0), ...hide }),
     svg('rect', { class: 'qd-frame', x: L, y: T, width: PW, height: PH, ...hide }),
     svg('text', { class: 'axis-unit', x: 4, y: 14, ...hide }, '毛利率下降（點）'),
-    svg('text', { class: 'axis-unit', x: L + PW, y: H - 6, 'text-anchor': 'end', ...hide }, `${baseMo}收入（萬元）`),
+    svg('text', { class: 'axis-unit', x: L + PW, y: H - 6, 'text-anchor': 'end', ...hide }, `${baseMo}收入`), // 規格疑問 #31 裁定：軸名不帶單位，刻度自己帶「萬／元」
   );
   for (const v of axis.ticks) {
     const x = xs(v);
