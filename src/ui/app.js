@@ -727,13 +727,18 @@ async function onOldHandoff(i, action) {
 // ============================================================
 // 渲染：貼回還原
 // ============================================================
-/** 還原結果（已還原：淡底色；查無此代號：原樣保留並標示）。一律用文字節點，不解析任何內容。 */
+/**
+ * 還原結果（已還原：淡底色；查無此代號：原樣保留並標示）。一律用文字節點，不解析任何內容。
+ * 當下還原和回看貼回還原紀錄都用這一個函式，所以兩邊長得一樣。
+ * 「查無此代號」標籤照存下的寫法帶括號：畫面上的文字（看到的、選取複製的、讀螢幕軟體唸的）
+ * 和存下的 restoredText／「複製還原後文字」逐字相同，都是「C-ZZZ9（查無此代號）」。
+ */
 function restoredNode(result, label = '還原後的回覆') {
   const out = el('div', { class: 'restore-out', tabindex: '0', 'aria-label': label });
   for (const seg of result.segments) {
     if (seg.type === 'text') out.append(document.createTextNode(seg.text));
     else if (seg.type === 'restored') out.append(el('mark', { class: 'rs', title: `原代號 ${seg.original}`, tabindex: '0', 'data-code': seg.code }, seg.name));
-    else out.append(el('span', { class: 'unk', title: '這筆紀錄的代號對照表裡沒有這個代號，原樣保留' }, seg.original, el('small', {}, '查無此代號')));
+    else out.append(el('span', { class: 'unk', title: '這筆紀錄的代號對照表裡沒有這個代號，原樣保留' }, seg.original, el('small', {}, RESTORE_MESSAGES.unknownSuffix)));
   }
   return out;
 }

@@ -157,6 +157,19 @@
   :root .status-item { padding: 4px 8px; }
 }
 @media (max-width: 560px) {
+  /* 頂列在手機上放得下「對外連線 0 次｜已存 2 筆｜代號 67 個｜重置代號」：間距收窄 */
+  :root .bar-in { gap: 8px; padding: 0 10px; }
+  :root .status { padding: 2px; }
+  :root .status-item { padding: 4px 6px; gap: 3px; }
+  :root .status-saved { gap: 3px; }
+  :root .status-sep { margin: 0; }
   :root .kpi-value .num { font-size: 22px; }
   :root .kpi { padding: 14px 14px; }
+}
+@media (max-width: 400px) {
+  /* 很窄的手機：「本機處理」在手機上本來就只剩綠點，「對外連線 0 次」的「次」也省略，讓出位置給保存數字（數字到四位數也不超出畫面、不壓到標誌） */
+  :root .status-local { display: none; }
+  :root .status-local + .status-item { border-left: 0; }
+  :root .status-local + .status-item .status-u { display: none; }
+  :root .bar-in { gap: 6px; }
 }

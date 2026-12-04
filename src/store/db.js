@@ -36,6 +36,27 @@ function txDone(tx) {
   return p;
 }
 
+/**
+ * 這個錯誤是不是「儲存空間不足」。各瀏覽器報法不同：
+ * 名稱 QuotaExceededError（舊代碼 22）、Firefox 的 NS_ERROR_DOM_QUOTA_REACHED、
+ * 或名稱是 UnknownError／AbortError 但訊息寫 quota。
+ */
+export function isQuotaError(err) {
+  if (!err) return false;
+  if (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED' || err.code === 22) return true;
+  return /quota|空間不足|容量/i.test(String(err.message ?? ''));
+}
+
+/**
+ * 寫入失敗時挑出真正的原因：請求本身的錯誤常只是 AbortError／UnknownError，
+ * 交易的錯誤（tx.error）才是 QuotaExceededError；兩者有一個是空間不足就回傳那一個。
+ */
+function pickError(reqErr, txErr) {
+  if (isQuotaError(reqErr)) return reqErr;
+  if (isQuotaError(txErr)) return txErr;
+  return reqErr ?? txErr;
+}
+
 /** 在交易裡跑 work；work 只能 await 這個交易的請求。work 丟錯就放棄交易。 */
 async function inTx(db, names, mode, work) {
   const tx = db.transaction(names, mode);
@@ -45,8 +66,8 @@ async function inTx(db, names, mode, work) {
     result = await work(tx);
   } catch (err) {
     try { tx.abort(); } catch { /* 交易可能已經結束 */ }
-    await done.catch(() => {});
-    throw err;
+    const txErr = await done.then(() => null, (e) => e);
+    throw pickError(err, txErr ?? tx.error);
   }
   await done;
   return result;

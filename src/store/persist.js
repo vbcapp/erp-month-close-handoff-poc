@@ -7,6 +7,7 @@
 import { assignCodes } from '../pseudo/codes.js';
 import { restoreReply } from '../restore/restore.js';
 import { customersOf } from '../session.js';
+import { isQuotaError } from './db.js';
 
 export const STORE_MESSAGES = {
   /** 第九節：打不開資料庫 */
@@ -52,7 +53,8 @@ export async function saveUploadOrFallback(store, { parsed, fileBytes, appVersio
     });
     return { persisted: true, record, codeSnapshot: record.codeSnapshot };
   } catch (error) {
-    const message = error?.name === 'QuotaExceededError' ? STORE_MESSAGES.quota : STORE_MESSAGES.saveFailed;
+    // 空間不足不管是在請求一開始就失敗、還是交易最後才失敗，都顯示「空間已滿」那句（第九節）
+    const message = isQuotaError(error) ? STORE_MESSAGES.quota : STORE_MESSAGES.saveFailed;
     // 已有代號的統編照用原代號（讀得到的話）；新統編發臨時代號，避開所有發過的代號，臨時代號不寫入代號表
     let existing;
     let avoid;

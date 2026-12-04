@@ -322,7 +322,7 @@ tr.is-flash { animation: flash 1.6s var(--ease); }
 .rs { background: var(--rs-bg); color: inherit; padding: 1px 3px; border-radius: 3px; box-shadow: inset 0 -1.5px 0 var(--rs-line); cursor: help; }
 .rs:hover, .rs:focus { background: var(--rs-bg-hover); outline: none; }
 .unk { background: var(--warn-soft); color: var(--warn); padding: 1px 4px; border-radius: 3px; border: 1px dashed var(--warn-line); font-family: var(--font-num); }
-.unk small { font-family: var(--font-ui); font-size: 11px; margin-left: 6px; padding: 0 5px; border-radius: 3px; background: var(--warn); color: #fff; }
+.unk small { font-family: var(--font-ui); font-size: 11px; margin-left: 4px; padding: 0 2px; border-radius: 3px; background: var(--warn); color: #fff; }
 .restore-foot { margin: 8px 0 0; }
 
 /* ---------- 頁尾與技術檢查 ---------- */
@@ -373,6 +373,7 @@ tr.is-flash { animation: flash 1.6s var(--ease); }
 .status-saved { display: inline-flex; align-items: baseline; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; white-space: nowrap; }
 button.status-saved { cursor: help; }
 .status-sep { color: var(--bar-ink-2); margin: 0 2px; }
+.lbl-short { display: none; }
 .status-memory { color: var(--warn); font-weight: 500; }
 .status-reset { margin-left: 8px; align-self: center; padding: 1px 10px; font-size: 12px; line-height: 1.7; border-radius: 999px; border: 1px solid currentColor; background: transparent; color: var(--bar-ink-2); white-space: nowrap; transition: color .18s, border-color .18s; }
 .status-reset:hover { color: var(--bar-ink); }
@@ -435,9 +436,11 @@ button.status-saved { cursor: help; }
   .issue-line { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 @media (max-width: 560px) {
-  .brand-s, .status-local span:last-child, .status-saved-l, .status-sep + .status-l { display: none; }
-  /* 手機上頂部列只留圖示、對外連線、已保存數字與重置，名稱已在大標題出現 */
-  .status-reset { margin-left: 4px; padding: 0 8px; }
+  .brand-s, .status-local span:last-child { display: none; }
+  /* 手機上頂部列標籤縮短：「已存 2 筆｜代號 67 個」；完整說法留給讀螢幕軟體 */
+  .status-saved .lbl-full { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .status-saved .lbl-short { display: inline; }
+  .status-reset { margin-left: 4px; padding: 0 7px; font-size: 11.5px; }
   .hist-actions { width: 100%; }
   .brand-txt { display: none; }
   .hero h1 { word-break: normal; }

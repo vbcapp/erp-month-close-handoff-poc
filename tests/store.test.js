@@ -2,9 +2,9 @@
 // 用 fake-indexeddb 在 Node 裡模擬瀏覽器的 IndexedDB；資料全部是明顯虛構的測試值，只放在記憶體。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { COLUMNS } from '../src/config.js';
-import { openStore, DB_NAME, DB_VERSION } from '../src/store/db.js';
+import { openStore, DB_NAME, DB_VERSION, isQuotaError } from '../src/store/db.js';
 import { saveUploadOrFallback, decisionData, replayDecision, STORE_MESSAGES } from '../src/store/persist.js';
 import { createSession, parseFile, isSavable, customersOf, storableHandoff } from '../src/session.js';
 import { isValidCode } from '../src/pseudo/codes.js';
@@ -278,6 +278,56 @@ test('存檔失敗（空間已滿）→ 這次只放記憶體：已有代號的�
   assert.equal(r2.persisted, false);
   assert.equal(r2.message, STORE_MESSAGES.saveFailed);
   assert.equal(r2.codeSnapshot.length, 2);
+});
+
+test('空間不足的各種報法都顯示「空間已滿」：請求只回 AbortError、交易才回 QuotaExceededError；或請求一開始就丟錯', async () => {
+  const quota = () => new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+  const orig = IDBObjectStore.prototype.add;
+  const tryWith = async (patched) => {
+    const { store } = await fresh();
+    await upload(store, FILE_A);
+    IDBObjectStore.prototype.add = patched;
+    try {
+      const parsed = parseFile(new Uint8Array(FILE_B));
+      return { store, r: await saveUploadOrFallback(store, { parsed, fileBytes: FILE_B, appVersion: 'test' }) };
+    } finally {
+      IDBObjectStore.prototype.add = orig;
+    }
+  };
+  // ① 寫入請求送出後交易被放棄：請求本身的錯誤是 AbortError，原因（tx.error）才是空間不足
+  const one = await tryWith(function add(value, key) {
+    if (this.name !== 'uploads') return orig.call(this, value, key);
+    const tx = this.transaction;
+    const r = orig.call(this, value, key);
+    tx.abort();
+    const err = quota();
+    Object.defineProperty(tx, 'error', { configurable: true, get: () => err, set: () => {} });
+    return r;
+  });
+  assert.equal(one.r.persisted, false);
+  assert.equal(one.r.message, STORE_MESSAGES.quota);
+  assert.equal((await one.store.listUploads()).length, 1);
+  // ② 寫入請求一開始就丟出空間不足
+  const two = await tryWith(function add(value, key) {
+    if (this.name === 'uploads') throw quota();
+    return orig.call(this, value, key);
+  });
+  assert.equal(two.r.message, STORE_MESSAGES.quota);
+  assert.equal((await two.store.listUploads()).length, 1);
+  // 交易被放棄，這次新發的代號也沒有寫進代號表
+  assert.equal((await two.store.allCodes()).length, 3);
+  // ③ 其他錯誤仍是「沒有保存成功」那句
+  const three = await tryWith(function add(value, key) {
+    if (this.name === 'uploads') throw new DOMException('壞了', 'UnknownError');
+    return orig.call(this, value, key);
+  });
+  assert.equal(three.r.message, STORE_MESSAGES.saveFailed);
+  // 各瀏覽器的報法
+  assert.equal(isQuotaError(quota()), true);
+  assert.equal(isQuotaError({ name: 'NS_ERROR_DOM_QUOTA_REACHED' }), true);
+  assert.equal(isQuotaError({ name: 'UnknownError', message: 'Quota exceeded' }), true);
+  assert.equal(isQuotaError({ name: 'AbortError', message: '' }), false);
+  assert.equal(isQuotaError(null), false);
 });
 
 test('讀不懂或一列都沒算進報表的檔案不存、不發代號', () => {
