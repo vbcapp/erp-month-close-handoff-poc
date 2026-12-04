@@ -174,11 +174,19 @@ export function riskBlock(ctx) {
 
   // 標名稱：「優先處理」全部＋影響金額前 RISK_LABEL_TOP 名；右邊放不下或重疊就往下錯開一行（最多 3 次），還是不行改放左邊
   const labelled = new Set([...pri.map((p) => p.key), ...[...q.plotted].filter((p) => p.drop > 0).sort((a, b) => b.impact - a.impact).slice(0, RISK_LABEL_TOP).map((p) => p.key)]);
-  // 名稱標籤：一定要避開其他名稱、四個角落的象限名稱、0 線下的灰字；盡量避開泡泡。擺法見 labelPlace.js（放不下就不標，名稱絕不互疊）
+  // 名稱標籤：留在泡泡所在的同一區（不跨中位數線、5 點線、0 線）；一定要避開其他名稱、四個角落的象限名稱、0 線下的灰字；盡量避開泡泡。
+  // 擺法見 labelPlace.js：近處不畫引線，放更遠時畫引線，同一區放不下就不標（名稱絕不互疊）
   const corner = (text, x, y, end) => { const w = labelW(text) * (12.5 / 11); return { x0: end ? x - w : x, x1: end ? x : x + w, y0: y - 13, y1: y + 4 }; };
-  const labels = placeLabels(
+  const { placed: labels, skipped: unlabeled } = placeLabels(
     [...q.plotted].filter((x) => labelled.has(x.key)).sort((a, b) => b.impact - a.impact)
-      .map((p) => ({ key: p.key, text: `${short6(nameOf(p.key))} ${codeOf(p.key)}`.trim(), cx: xs(p.revenue), cy: ys(p.drop), r: radius(p) })),
+      .map((p) => ({
+        key: p.key, text: `${short6(nameOf(p.key))} ${codeOf(p.key)}`.trim(), cx: xs(p.revenue), cy: ys(p.drop), r: radius(p),
+        // 同一區：左右以中位數線分、上下以 5 點線分，5 點線以下再以 0 線分（判斷和象限歸屬同一套：剛好在線上算右邊／上面）
+        region: {
+          x0: p.revenue >= q.medianRevenue ? medX : L, x1: p.revenue >= q.medianRevenue ? L + PW : medX,
+          y0: p.up ? T : p.drop >= 0 ? yD : y0, y1: p.up ? yD : p.drop >= 0 ? y0 : T + PH,
+        },
+      })),
     {
       hard: [
         corner(`${Q.priority.name} · ${c.priority} 家`, L + PW - 6, T + 16, true), corner(`${Q.watch.name} · ${c.watch} 家`, L + 6, T + 16, false),
@@ -189,7 +197,10 @@ export function riskBlock(ctx) {
       frame: { x0: L + 2, x1: L + PW - 2, y0: T + 2, y1: T + PH - 2 },
       width: labelW,
     });
-  for (const lb of labels) chart.append(svg('text', { class: 'rk-name', x: r2(lb.x), y: r2(lb.y), 'data-key': lb.key, ...hide }, lb.text));
+  for (const lb of labels) {
+    if (lb.leader) chart.append(svg('line', { class: 'rk-leader', x1: r2(lb.leader.x1), y1: r2(lb.leader.y1), x2: r2(lb.leader.x2), y2: r2(lb.leader.y2), 'data-key': lb.key, ...hide }));
+  }
+  for (const lb of labels) chart.append(svg('text', { class: 'rk-name', x: r2(lb.x), y: r2(lb.y), 'data-key': lb.key, 'data-lines': String(lb.lines), ...hide }, lb.text));
 
   // 每一點是一個按鈕（滑鼠滑過、Tab 都看得到完整說明；按下捲到熱力圖該家那一列）；大的先畫、小的後畫
   const points = [...q.plotted].sort((a, b) => radius(b) - radius(a)).map((p) => {
@@ -221,6 +232,7 @@ export function riskBlock(ctx) {
       el('p', { class: 'chart-note' }, medianNote(q.plotted.length)),
       excludedLine ? el('p', { class: 'chart-note rk-note' }, excludedLine) : null,
       q.noneDropped ? el('p', { class: 'chart-note rk-note' }, '這個月沒有客戶的毛利率比前期低。') : null,
+      unlabeled.length ? el('p', { class: 'chart-note rk-note' }, `另有 ${unlabeled.length} 家名稱放不下，請看數字表格。`) : null,
       quadTable,
       foldNode,
     ],

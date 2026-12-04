@@ -732,6 +732,7 @@ html.drawer-open { overflow: hidden; }
 .rk-bg--monitor { fill: var(--rk-monitor); }
 .rk-below0 { fill: #fff; opacity: .5; }
 .rk-zero { stroke: var(--c-muted); stroke-width: 1; }
+.rk-leader { stroke: var(--c-muted); stroke-width: 1; } /* 名稱放得比較遠時，從名稱到泡泡邊緣的細引線（中性灰） */
 .rk-split { stroke: var(--ink-2); stroke-width: 1.2; stroke-dasharray: 5 4; }
 .chart .rk-zero-note { font-family: var(--font-ui); font-size: 11px; fill: var(--c-muted-ink); }
 .chart .rk-name { font-family: var(--font-ui); font-size: 11px; fill: var(--ink); paint-order: stroke; stroke: rgba(255, 255, 255, .85); stroke-width: 3px; stroke-linejoin: round; }
