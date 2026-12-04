@@ -377,7 +377,7 @@ function drawChurnLate(x, ctx, n) {
 const Q_NAME = { TR: '大又賺錢的主力客戶', BR: '量大但不賺錢', TL: '量小但賺錢', BL: '量小又不賺錢' };
 const Q_TODO = { TR: '維持關係，優先保住', BR: '檢討報價或折扣，重談價格', TL: '可以多推，看能不能加大訂單', BL: '檢討是否值得繼續花服務成本' };
 // 刻度金額：1 萬以上寫「N 萬」（不是整萬時留 1 位小數，例如 1.2 萬），以下照寫金額（小修 #23）
-const tickMoney = (v) => {
+export const tickMoney = (v) => {
   if (v < 10000) return `${fmtInt(v)} 元`;
   const w = roundHalfAway(v / 10000, 1);
   return `${Number.isInteger(w) ? fmtInt(w) : w.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} 萬`;

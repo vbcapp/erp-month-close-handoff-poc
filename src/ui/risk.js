@@ -1,0 +1,271 @@
+// ============================================================
+// 客戶獲利風險（客戶獲利風險圖規格 v2.9）：主報表「全公司逐月概況」下面的兩個區塊
+//   A 客戶獲利風險四象限（泡泡圖）
+//   B 各客戶逐月毛利率（熱力圖，取代原本的表格）
+// ------------------------------------------------------------
+// - 數字全部來自 src/calc/risk.js（customerRisk、heatRow）；這裡只負責畫。
+// - 只在本機畫面，不進交接包。
+// - 使用者內容（客戶名稱）一律用文字節點；SVG 用 createElementNS。
+// ============================================================
+
+import { RISK_LABEL_TOP } from '../config.js';
+import { roundHalfAway, fmtMoney, fmtPct, fmtPoints } from '../calc/util.js';
+import { customerRisk, heatRow, RISK_QUADRANTS } from '../calc/risk.js';
+import { quadAxis } from '../calc/insights.js';
+import { el } from './dom.js';
+import { svg, monthShort } from './charts.js';
+import { tickMoney } from './insights.js';
+
+const r2 = (x) => Math.round(x * 100) / 100;
+
+// 1-2 四個象限：名稱、特徵、你要做什麼（管理策略照參考圖改成白話）
+const Q = {
+  priority: { name: '優先處理', feat: '收入大，毛利率掉 {d} 點以上', todo: '這個月就找業務問清楚為什麼掉（降價、改買便宜的品項、進貨變貴），從影響金額最大的開始' },
+  watch: { name: '觀察改善', feat: '收入小，毛利率掉 {d} 點以上', todo: '查報價和品項有沒有變，評估要不要調整報價；下個月再看一次' },
+  maintain: { name: '重點維護', feat: '收入大，毛利率沒掉或掉不到 {d} 點', todo: '維持關係和報價，每月看它有沒有往上移' },
+  monitor: { name: '一般監控', feat: '收入小，毛利率沒掉或掉不到 {d} 點', todo: '每月例行看月報就好' },
+};
+
+/** 萬元小數 1 位（P4：「收入中位數 X 萬」） */
+const wan1 = (v) => roundHalfAway(v / 10000, 1).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+/** 名稱前 6 個字，超過加「…」（以字元算，不切壞中文字） */
+const short6 = (name) => { const a = Array.from(name); return a.length > 6 ? `${a.slice(0, 6).join('')}…` : name; };
+/** 估計 11px 標籤的寬度：中日韓字約 11px、其他約 6.2px（只拿來避開重疊，不必很準） */
+const textW = (s) => Array.from(s).reduce((w, ch) => w + (ch.codePointAt(0) > 0x2e80 ? 11.5 : 6.8), 0);
+
+/**
+ * A 客戶獲利風險四象限。
+ * @param {any} ctx { r, codes, cust, table, fold, money, custLabel, empty, compLabel, baseMo }
+ * @returns {{ sub: string, body: any }}
+ */
+export function riskBlock(ctx) {
+  const { r, codes, cust, compLabel, baseMo } = ctx;
+  const q = customerRisk(r);
+  if (q.baseEmpty) {
+    return { sub: null, body: ctx.empty(`基準月 ${r.baseMonth} 沒有任何交易，所以無法畫客戶獲利風險（不是每家都正常）。可以把基準日改到有交易的月份再看。`) };
+  }
+  const D = q.dropPoints;
+  const nameOf = (key) => cust(key)?.displayName ?? '（未知客戶）';
+  const codeOf = (key) => codes.get(key) ?? '';
+  const who = (key) => `${nameOf(key)} ${codeOf(key)}`.trim();
+  const dropTxt = (p) => {
+    const v = roundHalfAway(p.drop, 1);
+    if (v === 0) return '持平';
+    return v > 0 ? `下降 ${v.toFixed(1)} 點${p.nearMiss ? `（未滿 ${D} 點）` : ''}` : `上升 ${(-v).toFixed(1)} 點`;
+  };
+  const impactTxt = (p) => (p.drop > 0 ? `影響金額約 ${fmtMoney(p.impact)} 元` : '沒有影響金額');
+  const sentence = (p) => `${who(p.key)}：${baseMo}收入 ${fmtMoney(p.revenue)} 元；${compLabel}合併毛利率 ${fmtPct(p.compMargin)}，${baseMo} ${fmtPct(p.baseMargin)}，${dropTxt(p)}；${impactTxt(p)}${p.quadrant ? `；${Q[p.quadrant].name}` : ''}。`;
+
+  // ---------- 沒有畫的客戶（1-1） ----------
+  const reasonText = { noBase: `${baseMo}沒有交易`, noComp: `${compLabel}沒有交易`, notPositive: '收入不是正數' };
+  const ec = q.excludedCounts;
+  const excludedLine = q.excluded.length
+    ? `另有 ${q.excluded.length} 家沒有畫：${['noBase', 'noComp', 'notPositive'].filter((k) => ec[k]).map((k) => `${reasonText[k]} ${ec[k]} 家`).join('、')}（名單見數字表格下方）。`
+    : null;
+
+  // ---------- 數字表格（預設收合；少於 4 家直接展開） ----------
+  const tableNode = ctx.table(['客戶', { text: `${baseMo}收入`, class: 'r' }, { text: `${compLabel}合併毛利率`, class: 'r' }, { text: `${baseMo}毛利率`, class: 'r' }, { text: '下降（點）', class: 'r' }, { text: '影響金額（元）', class: 'r' }, '象限'],
+    q.plotted.map((p) => el('tr', {},
+      el('td', {}, ctx.custLabel(nameOf(p.key), codeOf(p.key), cust(p.key)?.otherNames ?? [])),
+      el('td', { class: 'r' }, ctx.money(p.revenue)),
+      el('td', { class: 'r num' }, fmtPct(p.compMargin)),
+      el('td', { class: 'r num' }, fmtPct(p.baseMargin)),
+      el('td', { class: `r ${roundHalfAway(p.drop, 1) > 0 ? (p.up ? 'rk-drop is-up-q' : 'rk-drop') : ''}` }, dropTxt(p)),
+      el('td', { class: 'r' }, p.drop > 0 ? ctx.money(p.impact) : el('span', { class: 'na' }, '—')),
+      el('td', {}, p.quadrant ? Q[p.quadrant].name : '少於 4 家，沒有分象限'))), { caption: '客戶獲利風險四象限的數字' });
+  const excludedList = q.excluded.length
+    ? el('div', { class: 'rk-excluded' },
+      el('p', { class: 'tbl-fold-note' }, `沒有畫的客戶（${q.excluded.length} 家）：`),
+      el('ul', {}, q.excluded.map((e) => el('li', {}, ctx.custLabel(nameOf(e.key), codeOf(e.key)), el('span', { class: 'rk-why' }, `：${reasonText[e.reason]}`)))))
+    : null;
+  const narrow = window.matchMedia('(max-width: 767px)').matches; // 手機：不畫泡泡圖、表格直接展開（第四節）
+  const foldNode = ctx.fold('tbl-risk', `排序：象限依優先處理、觀察改善、重點維護、一般監控；同象限依影響金額由大到小。影響金額＝下降點數 ÷ 100 × ${baseMo}收入。`, [tableNode, excludedList], !q.ok || narrow);
+
+  const scale = (kind) => (kind === 'decade' ? '橫軸越往右收入越多，每一大格是 10 倍。' : '橫軸越往右收入越多，用對數刻度：同樣的距離代表同樣的倍數。');
+  if (!q.ok) {
+    return {
+      sub: `越右邊這個月收入越多，越上面毛利率比 ${compLabel}合併掉越多；泡泡越大，掉的毛利越多。`,
+      body: [el('p', { class: 'chart-note chart-note--lead' }, '可以比較的客戶少於 4 家，分象限沒有意義，請看數字表格。'),
+        excludedLine ? el('p', { class: 'chart-note' }, excludedLine) : null, foldNode],
+    };
+  }
+
+  // ---------- 泡泡圖（1-3） ----------
+  const W = 720; const H = 400; const L = 58; const R = 74; const T = 28; const B = 46;
+  const PW = W - L - R; const PH = H - T - B;
+  const revs = q.plotted.map((p) => p.revenue);
+  const axis = quadAxis(Math.min(...revs), Math.max(...revs));
+  const xs = (v) => r2(L + ((Math.log10(v) - axis.lo) / (axis.hi - axis.lo)) * PW);
+  const CAP = 50; // 高於 +50 或低於 −50 點固定畫在上邊／下邊，加 ▲／▼
+  const capped = (d) => Math.max(-CAP, Math.min(CAP, d));
+  const ds = q.plotted.map((p) => capped(p.drop));
+  let lo = Math.min(0, ...ds); let hi = Math.max(D, ...ds);
+  const span = hi - lo; const pad = span * 0.12 || 2;
+  hi = Math.max(hi + pad, D + span * 0.25); // 分界線上方留位置給「優先處理／觀察改善」
+  lo = Math.min(lo - pad, -span * 0.15);    // 0 線下方留位置給「0 以下＝毛利率比前期好」
+  const ys = (d) => r2(T + PH - ((capped(d) - lo) / (hi - lo)) * PH);
+  const medX = xs(q.medianRevenue); const yD = ys(D); const y0 = ys(0);
+  const maxI = Math.max(0, ...q.plotted.map((p) => p.impact));
+  const radius = (p) => (p.drop > 0 && maxI > 0 ? Math.max(5, 18 * Math.sqrt(p.impact / maxI)) : 4);
+
+  const c = q.counts;
+  const pri = q.plotted.filter((p) => p.quadrant === 'priority');
+  const top = [...q.plotted].filter((p) => p.drop > 0).sort((a, b) => b.impact - a.impact)[0];
+  const alt = `${baseMo} ${q.plotted.length} 家客戶${q.excluded.length ? `（另 ${q.excluded.length} 家沒有畫）` : ''}：`
+    + `優先處理 ${c.priority} 家${pri.length ? `（${pri.slice(0, 3).map((p) => nameOf(p.key)).join('、')}${pri.length > 3 ? '等' : ''}）` : ''}、觀察改善 ${c.watch} 家、重點維護 ${c.maintain} 家、一般監控 ${c.monitor} 家。`
+    + (top ? `影響金額最大的是${nameOf(top.key)}，約 ${fmtMoney(top.impact)} 元。` : '這個月沒有客戶的毛利率比前期低。');
+  const chart = svg('svg', { class: 'chart chart-risk', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': alt });
+  const hide = { 'aria-hidden': 'true' };
+  chart.append(
+    // 象限底色（只當輔助；角落一定寫名稱和家數）
+    svg('rect', { class: 'rk-bg rk-bg--priority', x: medX, y: T, width: r2(L + PW - medX), height: r2(yD - T), ...hide }),
+    svg('rect', { class: 'rk-bg rk-bg--watch', x: L, y: T, width: r2(medX - L), height: r2(yD - T), ...hide }),
+    svg('rect', { class: 'rk-bg rk-bg--maintain', x: medX, y: yD, width: r2(L + PW - medX), height: r2(T + PH - yD), ...hide }),
+    svg('rect', { class: 'rk-bg rk-bg--monitor', x: L, y: yD, width: r2(medX - L), height: r2(T + PH - yD), ...hide }),
+    svg('rect', { class: 'rk-below0', x: L, y: y0, width: PW, height: r2(T + PH - y0), ...hide }),
+    svg('rect', { class: 'qd-frame', x: L, y: T, width: PW, height: PH, ...hide }),
+    svg('text', { class: 'axis-unit', x: 4, y: 14, ...hide }, '毛利率下降（點）'),
+    svg('text', { class: 'axis-unit', x: L + PW, y: H - 6, 'text-anchor': 'end', ...hide }, `${baseMo}收入（萬元）`),
+  );
+  for (const v of axis.ticks) {
+    const x = xs(v);
+    chart.append(svg('line', { class: 'qd-grid', x1: x, x2: x, y1: T, y2: T + PH, ...hide }),
+      svg('text', { class: 'axis-tick', x, y: T + PH + 16, 'text-anchor': 'middle', ...hide }, tickMoney(v)));
+  }
+  // 刻度字至少隔 12px：依序放分界 D、0、上下兩端，和已放的太近就不標（0 線本身還在）
+  const yTicks = [];
+  for (const v of [D, 0, roundHalfAway(Math.min(CAP, hi - pad), 0), roundHalfAway(Math.max(-CAP, lo + pad), 0)]) {
+    if (v >= lo && v <= hi && yTicks.every((w) => Math.abs(ys(w) - ys(v)) >= 12)) yTicks.push(v);
+  }
+  for (const v of yTicks) chart.append(svg('text', { class: 'axis-tick', x: L - 8, y: ys(v) + 4, 'text-anchor': 'end', ...hide }, String(v)));
+  chart.append(
+    svg('line', { class: 'rk-zero', x1: L, x2: L + PW, y1: y0, y2: y0, ...hide }),
+    svg('line', { class: 'rk-split', x1: medX, x2: medX, y1: T, y2: T + PH, ...hide }),
+    svg('line', { class: 'rk-split', x1: L, x2: L + PW, y1: yD, y2: yD, ...hide }),
+    // 分界線線尾的小字：直線標在框外上緣、橫線標在框外右側（不和角落的象限名稱疊字）
+    svg('text', { class: 'qd-split-label', x: medX > L + PW / 2 ? medX - 4 : medX + 4, y: T - 7, 'text-anchor': medX > L + PW / 2 ? 'end' : 'start', ...hide }, `收入中位數 ${wan1(q.medianRevenue)} 萬`),
+    svg('text', { class: 'qd-split-label', x: L + PW + 6, y: yD + 4, ...hide }, `下降 ${D} 點`),
+    svg('text', { class: 'qd-corner is-bad', x: L + PW - 6, y: T + 16, 'text-anchor': 'end', ...hide }, `${Q.priority.name} · ${c.priority} 家`),
+    svg('text', { class: 'qd-corner', x: L + 6, y: T + 16, ...hide }, `${Q.watch.name} · ${c.watch} 家`),
+    svg('text', { class: 'qd-corner', x: L + PW - 6, y: T + PH - 8, 'text-anchor': 'end', ...hide }, `${Q.maintain.name} · ${c.maintain} 家`),
+    svg('text', { class: 'qd-corner', x: L + 6, y: T + PH - 8, ...hide }, `${Q.monitor.name} · ${c.monitor} 家`),
+    // 0 線下方內側的灰字（0 線以下至少留 15% 高度，和底邊的象限名稱不會疊）
+    svg('text', { class: 'rk-zero-note', x: L + 6, y: y0 + 14, ...hide }, '0 以下＝毛利率比前期好'),
+  );
+
+  // 標名稱：「優先處理」全部＋影響金額前 RISK_LABEL_TOP 名；右邊放不下或重疊就往下錯開一行（最多 3 次），還是不行改放左邊
+  const labelled = new Set([...pri.map((p) => p.key), ...[...q.plotted].filter((p) => p.drop > 0).sort((a, b) => b.impact - a.impact).slice(0, RISK_LABEL_TOP).map((p) => p.key)]);
+  // 名稱標籤要避開：四個角落的象限名稱、0 線下的灰字、所有泡泡（自己的泡泡靠位移避開）
+  const corner = (text, x, y, end) => { const w = textW(text) * (12.5 / 11); return { x0: end ? x - w : x, x1: end ? x : x + w, y0: y - 12, y1: y + 3 }; };
+  const placed = [
+    corner(`${Q.priority.name} · ${c.priority} 家`, L + PW - 6, T + 16, true), corner(`${Q.watch.name} · ${c.watch} 家`, L + 6, T + 16, false),
+    corner(`${Q.maintain.name} · ${c.maintain} 家`, L + PW - 6, T + PH - 8, true), corner(`${Q.monitor.name} · ${c.monitor} 家`, L + 6, T + PH - 8, false),
+    { x0: L + 6, x1: L + 6 + textW('0 以下＝毛利率比前期好'), y0: y0 + 4, y1: y0 + 17 },
+    ...q.plotted.map((p) => { const rr = radius(p); const cx = xs(p.revenue); const cy = ys(p.drop); return { x0: cx - rr, x1: cx + rr, y0: cy - rr, y1: cy + rr }; }),
+  ];
+  const fits = (b) => b.x0 >= L + 2 && b.x1 <= L + PW - 2 && b.y0 >= T + 2 && b.y1 <= T + PH - 2 && !placed.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
+  for (const p of [...q.plotted].filter((x) => labelled.has(x.key)).sort((a, b) => b.impact - a.impact)) {
+    const text = `${short6(nameOf(p.key))} ${codeOf(p.key)}`.trim();
+    const w = textW(text); const cx = xs(p.revenue); const cy = ys(p.drop); const rr = radius(p);
+    const box = (side, k) => { const y = cy + 4 + k * 14; const x0 = side === 'r' ? cx + rr + 4 : cx - rr - 4 - w; return { x0, x1: x0 + w, y0: y - 10, y1: y + 3, y, side }; };
+    let b = null;
+    // 先右邊往下錯開最多 3 次，再左邊；都不行再試往上錯開；還是擠不下就放左邊（不超出圖框）
+    for (const ks of [[0, 1, 2, 3], [-1, -2, -3]]) {
+      for (const side of ['r', 'l']) { for (const k of ks) { const t = box(side, k); if (!b && fits(t)) b = t; } }
+      if (b) break;
+    }
+    if (!b) { b = box('l', 0); b.x0 = Math.max(L + 2, b.x0); b.x1 = b.x0 + w; }
+    placed.push(b);
+    chart.append(svg('text', { class: 'rk-name', x: r2(b.x0), y: r2(b.y), ...hide }, text));
+  }
+
+  // 每一點是一個按鈕（滑鼠滑過、Tab 都看得到完整說明；按下捲到熱力圖該家那一列）；大的先畫、小的後畫
+  const points = [...q.plotted].sort((a, b) => radius(b) - radius(a)).map((p) => {
+    const tip = sentence(p);
+    const xPct = xs(p.revenue) / W;
+    const side = xPct > 0.6 ? ' tip-left' : xPct < 0.4 ? ' tip-right' : '';
+    const clip = p.drop > CAP ? `▲ ${dropTxt(p)}` : p.drop < -CAP ? `▼ ${dropTxt(p)}` : null;
+    return el('button', {
+      type: 'button', class: `qd-pt rk-pt${p.drop > 0 ? ' is-drop' : ''}${side}`, 'data-goto-cust': p.key, 'aria-label': `${tip}按下看逐月毛利率`,
+      style: { '--x': `${r2((xs(p.revenue) / W) * 100)}%`, '--y': `${r2((ys(p.drop) / H) * 100)}%`, '--r': `${r2(radius(p))}px` },
+    }, clip ? el('span', { class: 'qd-clip rk-clip', 'aria-hidden': 'true' }, clip) : null, el('span', { class: 'qd-tip', 'aria-hidden': 'true' }, `${tip}按下看逐月毛利率`));
+  });
+
+  const quadTable = ctx.table(['象限', '特徵', '你要做什麼', { text: '家數', class: 'r' }],
+    RISK_QUADRANTS.map((k) => el('tr', {},
+      el('th', { scope: 'row', class: `rk-qname rk-qname--${k}` }, Q[k].name),
+      el('td', {}, Q[k].feat.replace('{d}', String(D))), el('td', {}, Q[k].todo), el('td', { class: 'r num' }, `${c[k]} 家`))),
+    { class: 'tbl--compact rk-quads', caption: '四個象限與你要做什麼' });
+
+  return {
+    sub: `越右邊這個月收入越多，越上面毛利率比 ${compLabel}合併掉越多；泡泡越大，掉的毛利越多。毛利率掉最多的不一定最該先處理，還要看收入大小。本月毛利率偏低但沒有掉的客戶，請看下面的毛利異常客戶。${scale(axis.kind)}`,
+    body: [
+      el('p', { class: 'chart-legend', 'aria-hidden': 'true' },
+        el('span', { class: 'lg' }, el('span', { class: 'lg-dot lg-dot--base-fill' }), '毛利率比前期低（泡泡越大，影響金額越多）'),
+        el('span', { class: 'lg' }, el('span', { class: 'lg-dot lg-dot--muted-hollow' }), '持平或變好'),
+        el('span', { class: 'lg' }, `單位：下降＝百分點；高於 ${CAP} 或低於 −${CAP} 點的畫在邊上加 ▲／▼`)),
+      el('div', { class: 'rk' }, chart, el('div', { class: 'qd-pts' }, points)),
+      el('p', { class: 'chart-note' }, `分界：收入中位數 ${wan1(q.medianRevenue)} 萬（畫出來的 ${q.plotted.length} 家）、下降 ${D} 點（同毛利異常的判斷）。`),
+      excludedLine ? el('p', { class: 'chart-note rk-note' }, excludedLine) : null,
+      q.noneDropped ? el('p', { class: 'chart-note rk-note' }, '這個月沒有客戶的毛利率比前期低。') : null,
+      quadTable,
+      foldNode,
+    ],
+  };
+}
+
+// ============================================================
+// B 各客戶逐月毛利率（熱力圖）：原本的表格加底色（第二節）
+// ============================================================
+const LEVEL = { up: '改善', stable: '穩定', d1: '輕度下降', d2: '明顯下降', d3: '嚴重下降' };
+
+/**
+ * @param {any} ctx { r, codes, table, custLabel, money, pctCell, negNote }
+ * @returns {{ sub: string, body: any }}
+ */
+export function heatBlock(ctx) {
+  const { r, codes } = ctx;
+  const rows = r.custMonthly.map((c) => {
+    const h = heatRow(c.cells);
+    const who = `${c.name} ${codes.get(c.key) ?? ''}`.trim();
+    const startMo = h.startIndex >= 0 ? monthShort(c.cells[h.startIndex].month) : null;
+    return el('tr', { 'data-cust': c.key },
+      el('td', { class: 'sticky-col' }, ctx.custLabel(c.name, codes.get(c.key), c.otherNames)),
+      el('td', { class: 'r' }, ctx.money(c.periodRevenue)),
+      c.cells.map((x, i) => {
+        const hv = h.cells[i];
+        const mo = monthShort(x.month);
+        // 比上月：沿用原本格內小字的數字（6-2），收入為負時照舊加「僅供參考」
+        const prevTxt = x.change == null ? '上月不能比較' : `比上月 ${fmtPoints(x.change)} 點${x.changeNegative ? '（僅供參考）' : ''}`;
+        let say;
+        if (x.state === 'none') say = `${who}，${mo}：無交易。`;
+        else if (x.state === 'na') say = `${who}，${mo}：毛利率不適用（收入為 0）。`;
+        else if (hv.level === 'na') say = `${who}，${mo}：毛利率 ${fmtPct(x.margin)}，收入為負，僅供參考，不和起點比；${prevTxt}。`;
+        else if (hv.isStart) say = `${who}，${mo}：毛利率 ${fmtPct(x.margin)}；這是比較的起點。`;
+        else {
+          const v = roundHalfAway(hv.diff, 1);
+          const vs = v === 0 ? `和起點 ${startMo}持平` : `比起點 ${startMo}${v > 0 ? '高' : '低'} ${Math.abs(v).toFixed(1)} 點`;
+          say = `${who}，${mo}：毛利率 ${fmtPct(x.margin)}；${vs}，${LEVEL[hv.level]}；${prevTxt}。`;
+        }
+        const shown = x.state === 'none' ? el('span', { class: 'na' }, '無交易')
+          : x.state === 'na' ? el('span', { class: 'na' }, '不適用')
+            : [hv.level === 'up' ? el('span', { class: 'heat-mark' }, '▲') : null, ctx.pctCell(x.margin)];
+        return el('td', { class: `r cell heat heat--${hv.level}${hv.isStart ? ' is-start' : ''}${x.month === r.baseMonth ? ' is-base' : ''}`, title: say },
+          el('span', { 'aria-hidden': 'true' }, shown, hv.isStart ? el('span', { class: 'heat-start' }, '起點') : null, ctx.negNote(x.negative)),
+          el('span', { class: 'sr-only' }, say));
+      }));
+  });
+  const sw = (cls, mark, text) => el('span', { class: 'lg' }, el('span', { class: `heat-sw ${cls}` }, mark), text);
+  return {
+    sub: '格子裡是每月毛利率。顏色是和這家客戶第一個有收入的月份（標「起點」）比：越紅掉越多，藍色是變好。順著一列往右看，顏色開始變深的那個月，就是問題開始的月份。滑過格子可以看和上月比。',
+    body: [
+      el('p', { class: 'chart-legend heat-legend', 'aria-hidden': 'true' },
+        sw('heat--up', '▲', '改善（+1 點以上）'), sw('heat--stable', '', '穩定（±1 點內）'),
+        sw('heat--d1', '', '輕度下降（−1～−3）'), sw('heat--d2', '', '明顯下降（−3～−7）'), sw('heat--d3', '', '嚴重下降（−7 點以下）'),
+        sw('heat--na', '', '灰＝無交易／不適用／收入為負'), el('span', { class: 'lg' }, '單位：點＝百分點')),
+      r.months.length < 2 ? el('p', { class: 'chart-note chart-note--lead' }, '只有 1 個月的資料，沒有變化可以比較。') : null,
+      ctx.table(['客戶', { text: '期間收入', class: 'r' }, ...r.months.map((m) => ({ text: m, class: `r${m === r.baseMonth ? ' is-base' : ''}` }))], rows,
+        { class: 'tbl--matrix tbl--heat', wrapClass: 'scroll-x', caption: '各客戶逐月毛利率（熱力圖）' }),
+    ],
+  };
+}

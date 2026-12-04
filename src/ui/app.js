@@ -17,6 +17,7 @@ import { openStore, DB_NAME, DB_VERSION } from '../store/db.js';
 import { saveUploadOrFallback, decisionData, replayDecision, STORE_MESSAGES } from '../store/persist.js';
 import { el, $, $$, fill, reduceMotion } from './dom.js';
 import { monthlyCharts, dumbbell, monthShort } from './charts.js';
+import { riskBlock, heatBlock } from './risk.js';
 import { insightList, insightErrors } from './insights.js';
 import { monthTitle, monthTitleWith, recordTitle, dayLabel, timeLabel, middleEllipsis, previewText, groupHistory, currentLabel, DECISION_PREVIEW_MAX } from './historyView.js';
 
@@ -576,14 +577,9 @@ function renderReportBody() {
       el('td', {}, el('span', { class: 'tags' }, a.ruleA ? el('span', { class: 'tag tag--bad' }, '掉幅') : null, a.ruleB ? el('span', { class: 'tag tag--warn' }, '偏低') : null)));
   });
 
-  // ---------- 各客戶逐月 ----------
-  const matrixRows = r.custMonthly.map((c) => el('tr', { 'data-cust': c.key },
-    el('td', { class: 'sticky-col' }, custLabel(c.name, codes.get(c.key), c.otherNames)),
-    el('td', { class: 'r' }, money(c.periodRevenue)),
-    c.cells.map((x) => el('td', { class: `r cell cell--${x.state}${x.month === r.baseMonth ? ' is-base' : ''}` },
-      x.state === 'none' ? el('span', { class: 'na' }, '無交易') : x.state === 'na' ? el('span', { class: 'na' }, '不適用') : pctCell(x.margin),
-      x.change != null ? el('span', { class: `chg ${shownSign(x.change) < 0 ? 'is-down' : shownSign(x.change) > 0 ? 'is-up' : ''}`, title: x.changeNegative ? '這格或前一個月收入為負，變化僅供參考' : null }, fmtPoints(x.change)) : null,
-      negNote(x.negative || x.changeNegative)))));
+  // ---------- v2.9 客戶獲利風險四象限＋各客戶逐月毛利率（熱力圖）：畫法在 risk.js ----------
+  const risk = riskBlock({ r, codes, cust, table, fold, money, custLabel, empty, compLabel: cmp.compLabel, baseMo });
+  const heat = heatBlock({ r, codes, table, custLabel, money, pctCell, negNote });
 
   // ---------- 逾期 ----------
   const labels = bucketLabels();
@@ -667,6 +663,9 @@ function renderReportBody() {
         chartRows.clipped ? el('p', { class: 'chart-note' }, `只畫最近 ${chartRows.rows.length} 個月，完整數字請看表格。${avgMargin == null ? '' : '虛線是全部月份的平均。'}`) : null,
         fold('tbl-company', `收入＝Σ未稅金額；成本＝Σ數量×單位成本。${avgMargin == null ? '' : '圖上的虛線＝最下面「期間合計」那一列的毛利率。'}`,
           table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot }), narrow)]),
+    // v2.9 第零節：全公司逐月概況 → 客戶獲利風險四象限 → 各客戶逐月毛利率（熱力圖）→ 毛利異常客戶
+    block('客戶獲利風險四象限', risk.sub, risk.body, { class: 'block enter block--risk' }),
+    block('各客戶逐月毛利率', heat.sub, heat.body),
     block('毛利異常客戶', r.marginAlerts.length
       ? `灰點是 ${cmp.compLabel}合併的毛利率，右點是 ${baseMo}。右點紅色＝低於 ${low}%；橘色＝比前期掉 ${MARGIN_ALERT.dropPoints} 點以上。`
       : `基準月比前 ${r.compMonths.length} 個月合併低 ${MARGIN_ALERT.dropPoints} 個百分點以上，或基準月低於 ${low}%`,
@@ -679,8 +678,6 @@ function renderReportBody() {
         fold('tbl-alerts', `基準月比前 ${r.compMonths.length} 個月合併低 ${MARGIN_ALERT.dropPoints} 個百分點以上，或基準月低於 ${low}%`,
           table(['客戶', { text: `${r.baseMonth} 收入`, class: 'r' }, { text: `${r.baseMonth} 毛利率`, class: 'r' }, { text: `${r.compMonths[0]}～${r.compMonths.at(-1)} 毛利率`, class: 'r' }, { text: '變化', class: 'r' }, '符合條件'], alertRows))]
         : empty(base.rows ? '這個基準月沒有毛利異常的客戶。' : `基準月 ${r.baseMonth} 沒有任何交易，所以無法判斷毛利異常（不是每家都正常）。可以把基準日改到有交易的月份再看。`)),
-    block('各客戶逐月毛利率', '每格下方的小字是和前一個月比的變化（個百分點）',
-      table(['客戶', { text: '期間收入', class: 'r' }, ...r.months.map((m) => ({ text: m, class: `r${m === r.baseMonth ? ' is-base' : ''}` }))], matrixRows, { class: 'tbl--matrix', wrapClass: 'scroll-x' })),
     // 逾期帳款與低於成本明細各佔整列寬：低於成本的表有 8 欄，半寬放不下（桌面也要完整顯示，不用左右滑）
     block('逾期帳款', `到基準日仍未收款，且到期日早於 ${r.closingDate}`, r.overdue.length ? [overdueKey(), overdueCols(), overdueList, el('p', { class: 'block-total' }, '合計 ', money(r.overdueTotal), ' 元')] : empty('到基準日沒有逾期帳款。')),
     block('低於成本明細', r.belowCost.length ? '上面依虧多少排名，長條越長虧越多；下面是依訂單分組的明細。虧損＝數量 × 單位成本 − 未稅金額。' : '單價（或回推單價）低於單位成本的明細，依訂單分組',

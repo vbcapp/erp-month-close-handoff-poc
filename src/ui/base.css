@@ -720,6 +720,63 @@ html.drawer-open { overflow: hidden; }
 .qd-pt.tip-left .qd-tip { left: auto; right: 50%; transform: translateX(14px); }
 .qd-pt.tip-right .qd-tip { left: 50%; transform: translateX(-14px); }
 .qd-todo { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.7; color: var(--ink-2); }
+
+/* ---------- v2.9 客戶獲利風險四象限（客戶獲利風險圖規格 1-3） ---------- */
+:root { --rk-maintain: #e6f4ea; --rk-monitor: #f1f3f5;
+  --heat-up: #cfe3f7; --heat-d1: #fce9c2; --heat-d2: #f4a672; --heat-d3: #a3231a; --heat-na: #e4e7eb; }
+.rk { position: relative; width: 100%; aspect-ratio: 720 / 400; margin-top: 4px; }
+.rk .chart-risk { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rk-bg--priority { fill: var(--bad-soft); }
+.rk-bg--watch { fill: var(--warn-soft); }
+.rk-bg--maintain { fill: var(--rk-maintain); }
+.rk-bg--monitor { fill: var(--rk-monitor); }
+.rk-below0 { fill: #fff; opacity: .5; }
+.rk-zero { stroke: var(--c-muted); stroke-width: 1; }
+.rk-split { stroke: var(--ink-2); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.chart .rk-zero-note { font-family: var(--font-ui); font-size: 11px; fill: var(--c-muted-ink); }
+.chart .rk-name { font-family: var(--font-ui); font-size: 11px; fill: var(--ink); paint-order: stroke; stroke: rgba(255, 255, 255, .85); stroke-width: 3px; stroke-linejoin: round; }
+.qd-pt.rk-pt { border-color: var(--c-muted); background: var(--surface); }
+.qd-pt.rk-pt.is-drop { border-color: var(--c-base); background: color-mix(in srgb, var(--c-base) 45%, transparent); }
+.rk-pt .qd-tip { white-space: normal; width: max-content; max-width: 320px; line-height: 1.5; text-align: left; z-index: 6; }
+.rk-clip { color: var(--ink); font-weight: 600; }
+.lg-dot--base-fill { background: color-mix(in srgb, var(--c-base) 45%, transparent); border: 1.5px solid var(--c-base); }
+.lg-dot--muted-hollow { border: 1.5px solid var(--c-muted); background: var(--surface); }
+.rk-quads { margin-top: 10px; }
+.rk-quads .rk-qname { white-space: nowrap; font-weight: 600; border-left: 6px solid transparent; }
+.rk-qname--priority { border-left-color: var(--bad-line) !important; color: var(--bad); }
+.rk-qname--watch { border-left-color: var(--warn-line) !important; }
+.rk-qname--maintain { border-left-color: #b9dcc4 !important; }
+.rk-qname--monitor { border-left-color: #d3d8de !important; }
+td.rk-drop { color: var(--c-warn-ink); }
+td.rk-drop.is-up-q { color: var(--bad); font-weight: 600; }
+.rk-excluded ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
+.rk-why { color: var(--ink-2); }
+
+/* ---------- v2.9 各客戶逐月毛利率：熱力圖（同一張表格，格子加底色；第二節） ---------- */
+.tbl--heat td.heat { border: 1px solid #fff; color: var(--ink); }
+.tbl--heat td.heat--up { background: var(--heat-up); }
+.tbl--heat td.heat--stable { background: #fff; }
+.tbl--heat td.heat--d1 { background: var(--heat-d1); }
+.tbl--heat td.heat--d2 { background: var(--heat-d2); }
+.tbl--heat td.heat--d3 { background: var(--heat-d3); color: #fff; }
+.tbl--heat td.heat--d3 .num, .tbl--heat td.heat--d3 .neg { color: #fff; }
+.tbl--heat td.heat--na { background: var(--heat-na); }
+.tbl--heat td.heat:not(.heat--d3) .neg { color: var(--ink); } /* 負毛利率的紅字在橘底上對比不夠；負號已經看得出來 */
+.tbl--heat td.heat--na .na { color: var(--c-muted-ink); }
+.tbl--heat td.heat--na .neg-note { color: #7a4f00; }
+.tbl--heat td.heat.is-base { box-shadow: inset 0 0 0 2px var(--accent-line); }
+.tbl--heat td.heat--d3.is-base { box-shadow: inset 0 0 0 2px #fff; }
+.heat-mark { margin-right: 3px; font-size: 10px; }
+.heat-start { display: block; font-size: 10.5px; color: var(--c-muted-ink); line-height: 1.2; }
+.tbl--heat tr.is-flash > td:not(.heat) { animation: flash 1.6s var(--ease); }
+.heat-legend .lg { display: inline-flex; align-items: center; gap: 5px; }
+.heat-sw { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 14px; border: 1px solid var(--line); border-radius: 2px; font-size: 9px; color: var(--ink); }
+.heat-sw.heat--up { background: var(--heat-up); }
+.heat-sw.heat--stable { background: #fff; }
+.heat-sw.heat--d1 { background: var(--heat-d1); }
+.heat-sw.heat--d2 { background: var(--heat-d2); }
+.heat-sw.heat--d3 { background: var(--heat-d3); }
+.heat-sw.heat--na { background: var(--heat-na); }
 /* 5 號業務員 */
 .rep-head, .rep-row { display: grid; grid-template-columns: minmax(0, 210px) repeat(3, minmax(0, 1fr)); gap: 18px; }
 .rep-head { padding: 0 4px 6px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--c-muted-ink); }
@@ -792,6 +849,7 @@ html.drawer-open { overflow: hidden; }
   .brand-txt { display: none; }
 }
 @media (max-width: 767px) {
+  .block--risk .rk, .block--risk .chart-legend { display: none; } /* v2.9 A：手機不畫泡泡圖，象限小表照顯示、數字表格直接展開 */
   /* 手機（v2.6 2-3）：頂列兩行。第一行：對外連線＋「已保存 N 筆」按鈕；第二行：目前：某月月結（換行、不截斷）。
      代號數與重置移到抽屜最上方。可點的東西至少 44px 高。 */
   html { scroll-padding-top: 118px; }
