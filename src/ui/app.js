@@ -15,7 +15,7 @@ import { createSession, parseFile, isSavable, storableHandoff } from '../session
 import { openStore, DB_NAME, DB_VERSION } from '../store/db.js';
 import { saveUploadOrFallback, decisionData, replayDecision, STORE_MESSAGES } from '../store/persist.js';
 import { el, $, $$, fill, reduceMotion } from './dom.js';
-import { monthTitle, recordTitle, dayLabel, timeLabel, middleEllipsis, previewText, groupHistory, currentLabel, DECISION_PREVIEW_MAX } from './historyView.js';
+import { monthTitle, monthTitleWith, recordTitle, dayLabel, timeLabel, middleEllipsis, previewText, groupHistory, currentLabel, DECISION_PREVIEW_MAX } from './historyView.js';
 
 const session = createSession();
 
@@ -911,9 +911,8 @@ function renderViewing() {
   const s = session.state;
   const rec = s?.record;
   if (!v || persist.mode !== 'idb' || !s || s.failed || !rec?.persisted || rec.id !== v.id) { slot.replaceChildren(); return; }
-  const title = monthTitle(s.closingDate);
   const day = dayLabel(rec.uploadedAt);
-  const which = title ? `${title}（${day} 上傳）` : `${day} 上傳的紀錄`;
+  const which = monthTitleWith(s.closingDate, `${day} 上傳`) ?? `${day} 上傳的紀錄`;
   fill(slot, el('div', { class: 'viewing enter', 'data-viewing-banner': '', tabindex: '-1', role: 'region', 'aria-label': '舊紀錄提示' },
     el('span', { class: 'viewing-ico', 'aria-hidden': 'true' }),
     el('div', { class: 'viewing-txt' },

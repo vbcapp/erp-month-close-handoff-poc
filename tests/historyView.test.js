@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  monthTitle, recordTitle, dayLabel, timeLabel, middleEllipsis, previewText, groupHistory, currentLabel, UNKNOWN_MONTH,
+  monthTitle, monthTitleWith, recordTitle, dayLabel, timeLabel, middleEllipsis, previewText, groupHistory, currentLabel, UNKNOWN_MONTH,
 } from '../src/ui/historyView.js';
 
 const NOW = new Date('2026-12-06T02:00:00Z'); // 台北 2026-12-06 10:00
@@ -97,6 +97,22 @@ test('頂列「目前」：各種狀態的寫法（第 2-2 節）', () => {
   assert.equal(currentLabel({ mode: 'memory', closingDate: '2026-11-30', record: { persisted: false } }, NOW), '目前：2026 年 11 月月結（這次不會保存）');
   assert.equal(currentLabel({ mode: 'idb', closingDate: '壞掉', record: rec }, NOW), '目前：12/04 上傳的紀錄');
   assert.equal(currentLabel({ mode: 'idb', closingDate: '2026-10-31', record: rec }, NOW), '目前：2026 年 10 月月結（12/04 上傳）');
+});
+
+test('基準日不是月底：頂列與橫幅只用一層括號「（基準日 11/15 · 12/04 上傳）」；月底照舊', () => {
+  const rec = { persisted: true, deleted: false, uploadedAt: '2026-12-04T07:20:00Z' };
+  assert.equal(currentLabel({ mode: 'idb', closingDate: '2026-11-15', record: rec }, NOW), '目前：2026 年 11 月月結（基準日 11/15 · 12/04 上傳）');
+  assert.equal(currentLabel({ mode: 'idb', closingDate: '2026-11-30', record: rec }, NOW), '目前：2026 年 11 月月結（12/04 上傳）');
+  assert.equal(currentLabel({ mode: 'memory', closingDate: '2026-11-15', record: { persisted: false } }, NOW), '目前：2026 年 11 月月結（基準日 11/15 · 這次不會保存）');
+  assert.equal(currentLabel({ mode: 'idb', closingDate: '2026-11-15', record: { ...rec, deleted: true } }, NOW), '目前：2026 年 11 月月結（基準日 11/15 · 已在另一個分頁刪除）');
+  assert.equal(currentLabel({ mode: 'idb', closingDate: '壞掉', record: { persisted: false } }, NOW), '目前：這次上傳的檔案（這次沒有保存）');
+  assert.equal(monthTitleWith('2026-08-15', '12/04 上傳'), '2026 年 8 月月結（基準日 08/15 · 12/04 上傳）');
+  assert.equal(monthTitleWith('2026-08-31', '12/04 上傳'), '2026 年 8 月月結（12/04 上傳）');
+  assert.equal(monthTitleWith('壞掉', '12/04 上傳'), null);
+  assert.equal(monthTitle('2026-11-15'), '2026 年 11 月月結（基準日 11/15）'); // 抽屜標題沒有第二段說明，照舊
+  for (const s of [currentLabel({ mode: 'idb', closingDate: '2026-11-15', record: rec }, NOW), monthTitleWith('2026-08-15', 'x')]) {
+    assert.doesNotMatch(s, /）（/);
+  }
 });
 
 test('同一天重置兩次：兩個舊代號標題撞在一起時加上時間，分得出來', () => {

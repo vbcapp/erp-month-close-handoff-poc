@@ -39,6 +39,13 @@ export function timeLabel(iso, now = new Date()) {
  * 讀不出來（格式不對、不存在的日子）回傳 null，由呼叫端用退路文字。
  */
 export function monthTitle(closingDate) {
+  const p = monthParts(closingDate);
+  if (!p) return null;
+  return p.note ? `${p.title}（${p.note}）` : p.title;
+}
+
+/** 結帳月份拆成標題與加註：{ title: '2026 年 11 月月結', note: '基準日 11/15' | null }；讀不出來回傳 null */
+function monthParts(closingDate) {
   const m = ISO_DAY.exec(String(closingDate ?? ''));
   if (!m) return null;
   const y = Number(m[1]);
@@ -47,8 +54,18 @@ export function monthTitle(closingDate) {
   if (mo < 1 || mo > 12) return null;
   const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
   if (d < 1 || d > last) return null;
-  const title = `${y} 年 ${mo} 月月結`;
-  return d === last ? title : `${title}（基準日 ${m[2]}/${m[3]}）`;
+  return { title: `${y} 年 ${mo} 月月結`, note: d === last ? null : `基準日 ${m[2]}/${m[3]}` };
+}
+
+/**
+ * 結帳月份後面再加一段說明（例如「12/04 上傳」），只用一層括號：
+ * 月底「2026 年 11 月月結（12/04 上傳）」；不是月底「2026 年 11 月月結（基準日 11/15 · 12/04 上傳）」。
+ * 讀不出來回傳 null。
+ */
+export function monthTitleWith(closingDate, extra) {
+  const p = monthParts(closingDate);
+  if (!p) return null;
+  return `${p.title}（${[p.note, extra].filter(Boolean).join(' · ')}）`;
 }
 
 export const UNKNOWN_MONTH = '月份不明的紀錄';
@@ -136,13 +153,14 @@ export function groupHistory(history, codeSets, currentSetNo, now = new Date()) 
  */
 export function currentLabel(view, now = new Date()) {
   if (!view) return '目前：還沒有檔案，請先上傳';
-  const title = monthTitle(view.closingDate);
+  // 結帳月份＋狀態說明，一層括號；月份讀不出來就用退路文字
+  const say = (extra, fallback) => `目前：${monthTitleWith(view.closingDate, extra) ?? `${fallback}（${extra}）`}`;
   const rec = view.record;
-  if (view.mode === 'memory') return `目前：${title ?? '這次上傳的檔案'}（這次不會保存）`;
+  if (view.mode === 'memory') return say('這次不會保存', '這次上傳的檔案');
   if (rec?.persisted) {
-    if (rec.deleted) return `目前：${title ?? '這筆紀錄'}（已在另一個分頁刪除）`;
+    if (rec.deleted) return say('已在另一個分頁刪除', '這筆紀錄');
     const day = dayLabel(rec.uploadedAt, now);
-    return title ? `目前：${title}（${day} 上傳）` : `目前：${day} 上傳的紀錄`;
+    return monthTitle(view.closingDate) ? say(`${day} 上傳`, '') : `目前：${day} 上傳的紀錄`;
   }
-  return `目前：${title ?? '這次上傳的檔案'}（這次沒有保存）`;
+  return say('這次沒有保存', '這次上傳的檔案');
 }
