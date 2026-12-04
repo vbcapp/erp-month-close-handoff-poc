@@ -28,12 +28,16 @@
 需要 Node.js 20 以上。
 
 ```bash
-npm install
-npm run build     # 打包到 dist/，會加上 CSP
-npm run preview   # 打開 http://localhost:4173
+npm install        # 第一次才需要
+npm test           # 跑全部單元測試
+npm run build      # 打包到 dist/（會自動加上禁止對外連線的 CSP）
+npm run preview    # 在 http://localhost:4173 開啟打包後的版本
 ```
 
-開發時可用 `npm run dev`（熱更新；開發模式不加 CSP）。
+- **4173 埠被佔用時**：`npm run preview` 會直接停下並顯示錯誤（不會偷偷換埠），但瀏覽器打開 http://localhost:4173 看到的會是佔用那個埠的另一個程式。請看終端機有沒有錯誤；要換埠就執行 `npm run preview -- --port 4180`，再打開 http://localhost:4180 。
+- 開發時可用 `npm run dev`（熱更新；開發模式不加 CSP，所以技術檢查面板的 CSP 會顯示「未啟用」）。
+- 只有一個頁面 `/`。
+- 要改的規則（欄位對應、日期判讀、基準日、異常門檻）都在 `src/config.js`。
 
 ## 測試
 
@@ -54,6 +58,14 @@ npm test
 | `src/ui/` | 畫面與外觀（目前只用儀表風格；帳冊風格的樣式保留在 `theme-a.css`，畫面上沒有入口） |
 | `src/config.js` | 欄位對應、日期判讀、基準日、異常門檻等可調規則 |
 | `tests/` | 單元測試 |
+
+## 關於開發紀錄
+
+- `工程紀錄.md`、`規格疑問.md` 是開發過程的紀錄，保留原樣供參考。
+- 紀錄裡的「本人」指委託人（這個 POC 的負責顧問）。
+- 「總控」「規格官」「工程師」「驗收官」是開發時分工的 AI Agent 角色。
+- 紀錄提到的 `01_規格/`、`03_驗收/` 等資料夾是開發用的內部資料夾，沒有放進這個 repo。
+- `第二階段截圖/`、`設計方向/` 是開發過程中的畫面截圖與設計稿。
 
 ## 部署
 
