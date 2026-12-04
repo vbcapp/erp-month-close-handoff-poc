@@ -104,14 +104,22 @@ export function buildTrends(clean, report) {
   return { months, enough: months.length >= 2, points };
 }
 
-/** 比較期的月份文字：「9～10 月」「9 月」；跨年寫「2025 年 12 月～2026 年 1 月」 */
-export function monthsLabel(list) {
+/**
+ * 比較期的月份文字（v2.7 1-4，小修 #14）：
+ * - 和基準月同一年：「9～10 月」「10 月」
+ * - 整段在前一年：年份寫一次，「2025 年 11～12 月」「2025 年 12 月」
+ * - 跨年：兩端都寫年，「2025 年 12 月～2026 年 1 月」
+ * @param {string[]} list 月份（YYYY-MM，由舊到新）
+ * @param {string} [baseMonth] 基準月；不給時視為和比較期同一年
+ */
+export function monthsLabel(list, baseMonth) {
   const first = list[0];
   const last = list[list.length - 1];
   const [y1, m1] = first.split('-').map(Number);
   const [y2, m2] = last.split('-').map(Number);
-  if (list.length === 1) return `${m1} 月`;
-  return y1 === y2 ? `${m1}～${m2} 月` : `${y1} 年 ${m1} 月～${y2} 年 ${m2} 月`;
+  if (y1 !== y2) return `${y1} 年 ${m1} 月～${y2} 年 ${m2} 月`;
+  const yr = baseMonth && Number(baseMonth.slice(0, 4)) !== y1 ? `${y1} 年 ` : '';
+  return list.length === 1 || m1 === m2 ? `${yr}${m1} 月` : `${yr}${m1}～${m2} 月`;
 }
 
 /**
@@ -149,7 +157,7 @@ export function buildCompare(report) {
 
   const longDays = OVERDUE_BUCKETS[1];
   const overdue = { customers: report.overdue.length, longCount: report.overdue.filter((g) => g.maxDays > longDays).length, longDays };
-  return { revenue, margin, compLabel: monthsLabel(report.compMonths), overdue };
+  return { revenue, margin, compLabel: monthsLabel(report.compMonths, report.baseMonth), overdue };
 }
 
 /**

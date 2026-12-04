@@ -220,6 +220,11 @@ test('月份文字與逐月圖的月數上限', () => {
   assert.equal(monthsLabel(['2026-09', '2026-10']), '9～10 月');
   assert.equal(monthsLabel(['2026-10']), '10 月');
   assert.equal(monthsLabel(['2025-12', '2026-01']), '2025 年 12 月～2026 年 1 月');
+  // 小修 #14：整段在前一年寫一次年份；跨年不變；同一年不寫年
+  assert.equal(monthsLabel(['2025-11', '2025-12'], '2026-01'), '2025 年 11～12 月');
+  assert.equal(monthsLabel(['2025-12'], '2026-01'), '2025 年 12 月');
+  assert.equal(monthsLabel(['2025-12', '2026-01'], '2026-02'), '2025 年 12 月～2026 年 1 月');
+  assert.equal(monthsLabel(['2026-09', '2026-10'], '2026-11'), '9～10 月');
   const rows = [];
   for (let m = 1; m <= 12; m += 1) rows.push(sale(`2025/${String(m).padStart(2, '0')}/05`, 100, 50));
   rows.push(sale('2026/01/05', 100, 50), sale('2026/02/05', 100, 50));

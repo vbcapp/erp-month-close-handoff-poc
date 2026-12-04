@@ -724,6 +724,8 @@ html.drawer-open { overflow: hidden; }
 .rep-head, .rep-row { display: grid; grid-template-columns: minmax(0, 210px) repeat(3, minmax(0, 1fr)); gap: 18px; }
 .rep-head { padding: 0 4px 6px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--c-muted-ink); }
 .rep-row { padding: 10px 4px; border-bottom: 1px solid var(--line-2); align-items: center; }
+.rep-row:hover { background: var(--row-hover); }
+.rep-row:focus-visible { outline-offset: -2px; }
 .rep-who { display: flex; flex-direction: column; min-width: 0; }
 .rep-name { font-weight: 600; overflow-wrap: anywhere; }
 .rep-name.is-muted { color: var(--c-muted-ink); font-weight: 500; }
@@ -764,7 +766,7 @@ html.drawer-open { overflow: hidden; }
   .ps-row, .late-row, .rep-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .ps-plot { min-height: 26px; }
   .ps-txt { align-items: flex-start; text-align: left; }
-  .rep-head { display: none; }
+  .rep-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } /* 窄畫面不顯示欄位標題，但摘要句留給讀螢幕軟體 */
   .chart .wf-sub, .chart .qd-split-label { display: none; }
 }
 @media (max-width: 479px) {

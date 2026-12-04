@@ -103,7 +103,7 @@ const custNode = (ctx, key) => { const c = ctx.cust(key); return ctx.custLabel(c
 // 1 號：毛利為什麼掉（瀑布圖，第三節）
 // ============================================================
 function drawBridge(b, ctx, n) {
-  const comp = monthsLabel(b.compMonths);
+  const comp = monthsLabel(b.compMonths, b.baseMonth);
   const baseM = monthShort(b.baseMonth);
   if (!b.ok && b.reason === 'bothNone') return note(`前期和本月都沒有可計算的毛利率，無法拆解。可以把基準日往後調，讓前 ${b.compMonths.length} 個月和本月都有交易。`, 'is-none');
   if (!b.ok && b.reason === 'compNone') return note(`前 ${b.compMonths.length} 個月沒有可比較的毛利率，無法拆解。可以把基準日往後調，讓前期有交易。`, 'is-none');
@@ -215,7 +215,7 @@ function drawBridge(b, ctx, n) {
 // 2 號：同品項賣價差（第四節）
 // ============================================================
 function drawPrice(p, ctx, n) {
-  const span = monthsLabel(p.months);
+  const span = monthsLabel(p.months, p.months[p.months.length - 1]);
   // 小修 #18：圖下最多列 5 個，超過寫「…等 N 個，請看數字表格」；表格照列並標「單位不一致」
   const MIXED_MAX = 5;
   const mixedText = (x) => `品號 ${x.itemNo}（${x.units.join('、')}）`;
@@ -391,7 +391,7 @@ function drawQuadrants(q, ctx, n) {
     [...q.plotted, ...q.excluded].map((c) => el('tr', {},
       el('td', {}, custNode(ctx, c.key)), el('td', { class: 'r' }, ctx.money(c.revenue), ' 元'),
       el('td', { class: 'r num' }, c.margin == null ? '不適用' : fmtPct(c.margin)), el('td', { class: 'r' }, ctx.money(c.overdue), ' 元'),
-      el('td', {}, c.quadrant ? Q_NAME[c.quadrant] : '沒有畫（收入不是正數）'))), { caption: '客戶健康四象限' });
+      el('td', {}, c.quadrant ? Q_NAME[c.quadrant] : c.revenue <= 0 ? '沒有畫（收入不是正數）' : q.reason === 'tooFew' ? '少於 4 家，沒有分象限' : '全公司毛利率算不出來，沒有分象限'))), { caption: '客戶健康四象限' });
   if (!q.ok) {
     return [note(q.reason === 'tooFew' ? '近 3 個月有收入的客戶少於 4 家，分象限沒有意義，請看數字表格。' : '全公司近 3 個月收入不是正數，沒有可比較的毛利率，請看數字表格。', 'is-none'),
       excludedNote, ctx.fold(`ins-tbl-${n}`, null, tableNode)];
@@ -453,7 +453,7 @@ function drawQuadrants(q, ctx, n) {
   });
   return [
     how(`越右邊收入越多、越上面越賺錢；圓越大，逾期沒收的錢越多。直線是收入的中位數，橫線是全公司毛利率。${axis.kind === 'decade' ? '橫軸越往右收入越多，每一大格是 10 倍。' : '橫軸越往右收入越多，用對數刻度：同樣的距離代表同樣的倍數。'}`),
-    unitNote(`期間：${monthsLabel(q.months)}（近 3 個月）。收入單位元；毛利率 %；低於 −50% 的點畫在底邊加 ▼。按圓點看這家客戶的逐月毛利率。`),
+    unitNote(`期間：${monthsLabel(q.months, q.months[q.months.length - 1])}（近 3 個月）。收入單位元；毛利率 %；低於 −50% 的點畫在底邊加 ▼。按圓點看這家客戶的逐月毛利率。`),
     legend([['lg-dot lg-dot--warn', '有逾期（越大越多）'], ['lg-dot lg-dot--cool-hollow', '沒有逾期']]),
     el('div', { class: 'qd' }, chart, el('div', { class: 'qd-pts' }, points)),
     q.bigLoss.length ? el('div', { class: 'ins-drivers-wrap' },
@@ -482,12 +482,16 @@ function drawReps(s, ctx, n) {
   const odRow = rows.reduce((m, x) => (!m || x.overdue > m.overdue ? x : m), null);
   const alt = `${rows.length} 位業務員。${minRow ? `本月毛利率最低的是 ${minRow.name}（${fmtPct(minRow.margin)}）` : '本月沒有可計算的毛利率'}；${belowRow.below ? `低於成本最多的是 ${belowRow.name}（${belowRow.below} 筆）` : '沒有低於成本的明細'}；${odRow.overdue ? `逾期最多的是 ${odRow.name}（${fmtMoney(odRow.overdue)} 元）` : '沒有逾期'}。`;
 
-  const grid = el('div', { class: 'rep', role: 'img', 'aria-label': alt },
-    el('div', { class: 'rep-head', 'aria-hidden': 'true' }, el('span', {}, '業務員'), el('span', {}, '本月毛利率（%）'), el('span', {}, '低於成本（筆）'), el('span', {}, '逾期金額（元）')),
+  // 不把整張包成一個 role="img"（規格第零節，小修 #24）：摘要句放在欄位標題那一列，
+  // 每位業務員一列可以用 Tab 到達，可讀名稱自帶完整說明（同 2 號每一排、4 號每個點）
+  const grid = el('div', { class: 'rep' },
+    el('div', { class: 'rep-head', role: 'img', 'aria-label': alt },
+      el('span', { 'aria-hidden': 'true' }, '業務員'), el('span', { 'aria-hidden': 'true' }, '本月毛利率（%）'), el('span', { 'aria-hidden': 'true' }, '低於成本（筆）'), el('span', { 'aria-hidden': 'true' }, '逾期金額（元）')),
     rows.map((x) => {
       const m = x.margin == null ? null : x.margin * 100;
       const isLow = m != null && m < low;
-      return el('div', { class: 'rep-row' },
+      const label = `${x.name}：負責 ${x.customers} 家客戶，本月收入 ${fmtMoney(x.revenue)} 元，本月毛利率${m == null ? '不適用' : ` ${fmtPct(x.margin)}`}，${x.change == null ? '比前期無法比較' : `比前期 ${pts(x.change)}`}，低於成本 ${x.below} 筆，逾期 ${fmtMoney(x.overdue)} 元。`;
+      return el('div', { class: 'rep-row', tabindex: '0', 'aria-label': label },
         el('span', { class: 'rep-who' }, el('span', { class: `rep-name${x.name === NO_REP ? ' is-muted' : ''}` }, x.name),
           el('span', { class: 'rep-meta' }, `${x.customers} 家客戶 · 本月 ${fmtMoney(x.revenue)} 元`)),
         el('span', { class: 'rep-col' },
