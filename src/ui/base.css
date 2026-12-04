@@ -399,7 +399,7 @@ tr.is-flash { animation: flash 1.6s var(--ease); }
 }
 @media (max-width: 560px) {
   .brand-s, .status-storage, .status-local span:last-child { display: none; }
-  /* 手機上頂部列只留圖示、對外連線與主題切換，名稱已在大標題出現 */
+  /* 手機上頂部列只留圖示與對外連線，名稱已在大標題出現（主題切換目前隱藏） */
   .brand-txt { display: none; }
   .theme-switch button { padding: 4px 10px; }
   .hero h1 { word-break: normal; }

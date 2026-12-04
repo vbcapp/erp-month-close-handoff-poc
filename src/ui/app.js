@@ -2,6 +2,7 @@
 // 畫面：上傳 → 清洗 → 計算 → 月結報表 → 產生交接包 → 貼回還原
 // ------------------------------------------------------------
 // 兩種主題（A 帳冊／B 精密儀表）共用這一份結構與流程，只靠 CSS 換外觀。
+// 2026-12-04 起只開放 B（儀表）：切換按鈕已從 index.html 拿掉，A 的樣式（theme-a.css）保留備用。
 // 切換主題只改 <html data-theme>，不重算、不清資料、不存進任何瀏覽器儲存空間。
 // 所有使用者給的內容（CSV 文字、AI 回覆）一律用文字節點放進畫面。
 // ============================================================
@@ -19,6 +20,9 @@ import { el, $, $$, fill, reduceMotion } from './dom.js';
 const session = createSession();
 const THEMES = { a: '帳冊', b: '精密儀表' };
 const DEFAULT_THEME = 'b';
+// 目前開放給使用者的主題。只有 'b'：任何途徑要求切到 A 都會被擋下。
+// 要恢復帳冊：這裡加回 'a'，並把 index.html 裡註解掉的切換按鈕放回來。
+const ENABLED_THEMES = ['b'];
 
 // ============================================================
 // 安全狀態：對外連線、被擋下的連線、瀏覽器儲存
@@ -100,7 +104,7 @@ function updateLive() {
 // 主題切換（不存儲存空間；重新整理回到預設）
 // ============================================================
 function setTheme(t) {
-  if (!THEMES[t]) return;
+  if (!THEMES[t] || !ENABLED_THEMES.includes(t)) return;
   document.documentElement.dataset.theme = t;
   for (const b of $$('[data-theme-btn]')) b.setAttribute('aria-pressed', String(b.dataset.themeBtn === t));
   renderTech();
@@ -669,7 +673,7 @@ function renderTech() {
     ['未預期錯誤', m ? `${fmtInt(m.unexpected)} 次` : '—', m?.unexpected ? 'bad' : null],
     ['代號數', s && !s.failed ? `${s.codes.size} 個（只在這個分頁的記憶體）` : '—'],
     ['自我檢查比對', s?.check ? `${CHECK_GROUPS.map((g) => `${g.label} ${s.check.counts[g.id]}`).join('、')}、${PRICE_GROUP.label} ${s.check.counts.price} 個值` : '尚未產生交接包'],
-    ['畫面主題', `${THEMES[document.documentElement.dataset.theme] || ''}（不存進瀏覽器；重新整理回到預設）`],
+    ['畫面主題', ENABLED_THEMES.length > 1 ? `${THEMES[document.documentElement.dataset.theme] || ''}（不存進瀏覽器；重新整理回到預設）` : `${THEMES[document.documentElement.dataset.theme] || ''}（目前只提供這一種）`],
     ['版本', APP_VERSION],
   ];
   const tech = [];
@@ -754,6 +758,7 @@ function bind() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => e.preventDefault());
 
+  // 切換按鈕目前不在畫面上（見 index.html），這行找不到按鈕就不會綁任何事件
   for (const b of $$('[data-theme-btn]')) b.addEventListener('click', () => setTheme(b.dataset.themeBtn));
 
   $('[data-closing]').addEventListener('change', (e) => {
