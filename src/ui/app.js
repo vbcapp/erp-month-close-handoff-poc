@@ -2,7 +2,7 @@
 // 畫面：上傳 → 清洗 → 計算 → 月結報表 → 產生交接包 → 貼回還原
 // ------------------------------------------------------------
 // 兩種主題（A 帳冊／B 精密儀表）共用這一份結構與流程，只靠 CSS 換外觀。
-// 2026-12-04 起只開放 B（儀表）：切換按鈕已從 index.html 拿掉，A 的樣式（theme-a.css）保留備用。
+// 只開放 B（儀表）：切換按鈕已從 index.html 拿掉，A 的樣式（theme-a.css）保留備用。
 // 切換主題只改 <html data-theme>，不重算、不清資料、不存進任何瀏覽器儲存空間。
 // 所有使用者給的內容（CSV 文字、AI 回覆）一律用文字節點放進畫面。
 // ============================================================
@@ -21,7 +21,14 @@ const session = createSession();
 const THEMES = { a: '帳冊', b: '精密儀表' };
 const DEFAULT_THEME = 'b';
 // 目前開放給使用者的主題。只有 'b'：任何途徑要求切到 A 都會被擋下。
-// 要恢復帳冊：這裡加回 'a'，並把 index.html 裡註解掉的切換按鈕放回來。
+// 要恢復帳冊（這段註解只在原始碼裡，打包後的網頁看不到）：
+//   1. 這裡改成 ['a', 'b']
+//   2. 把下面這段放回 index.html 頂列 <div class="status" …> 之後、</div>（.bar-in 結尾）之前：
+//      <div class="theme-switch" role="group" aria-label="畫面主題">
+//        <button type="button" data-theme-btn="a" aria-pressed="false" title="帳冊：紙本帳冊的質感">帳冊</button>
+//        <button type="button" data-theme-btn="b" aria-pressed="true" title="精密儀表：適合投影">儀表</button>
+//      </div>
+//   3. tests/theme.test.js 跟著改
 const ENABLED_THEMES = ['b'];
 
 // ============================================================
@@ -758,7 +765,7 @@ function bind() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => e.preventDefault());
 
-  // 切換按鈕目前不在畫面上（見 index.html），這行找不到按鈕就不會綁任何事件
+  // 切換按鈕目前不在畫面上（恢復方法見 ENABLED_THEMES），這行找不到按鈕就不會綁任何事件
   for (const b of $$('[data-theme-btn]')) b.addEventListener('click', () => setTheme(b.dataset.themeBtn));
 
   $('[data-closing]').addEventListener('change', (e) => {

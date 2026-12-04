@@ -7,6 +7,10 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
 const visibleHtml = html.replace(/<!--[\s\S]*?-->/g, '');
 
+test('index.html 原始碼（含註解）不留切換按鈕和內部說明，公開網頁檢視原始碼也看不到', () => {
+  assert.doesNotMatch(html, /theme-switch|data-theme-btn|帳冊|本人/);
+});
+
 test('首頁預設儀表主題，畫面上沒有切換主題的按鈕', () => {
   assert.match(visibleHtml, /<html[^>]*data-theme="b"/);
   assert.doesNotMatch(visibleHtml, /data-theme-btn/);

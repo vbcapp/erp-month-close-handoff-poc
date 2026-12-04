@@ -196,7 +196,8 @@ details[open] > summary .chev { transform: rotate(-135deg) translateY(-1px); }
 .block-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 10px; }
 .blk-h { margin: 0; }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 32px; align-items: start; }
-.tbl-wrap { min-width: 0; }
+/* 表格比區塊寬時（例如手機）在自己的框裡左右滑動，不撐寬整頁；桌面寬度放得下就不會出現捲軸 */
+.tbl-wrap { min-width: 0; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tbl th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--ink-3); padding: 8px 10px; white-space: nowrap; }
