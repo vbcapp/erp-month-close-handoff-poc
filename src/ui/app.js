@@ -1,9 +1,6 @@
 // ============================================================
 // 畫面：上傳 → 清洗 → 計算 → 月結報表 → 產生交接包 → 貼回還原
 // ------------------------------------------------------------
-// 兩種主題（A 帳冊／B 精密儀表）共用這一份結構與流程，只靠 CSS 換外觀。
-// 只開放 B（儀表）：切換按鈕已從 index.html 拿掉，A 的樣式（theme-a.css）保留備用。
-// 切換主題只改 <html data-theme>，不重算、不清資料、不存進任何瀏覽器儲存空間。
 // 所有使用者給的內容（CSV 文字、AI 回覆）一律用文字節點放進畫面。
 // ============================================================
 
@@ -18,18 +15,6 @@ import { createSession } from '../session.js';
 import { el, $, $$, fill, reduceMotion } from './dom.js';
 
 const session = createSession();
-const THEMES = { a: '帳冊', b: '精密儀表' };
-const DEFAULT_THEME = 'b';
-// 目前開放給使用者的主題。只有 'b'：任何途徑要求切到 A 都會被擋下。
-// 要恢復帳冊（這段註解只在原始碼裡，打包後的網頁看不到）：
-//   1. 這裡改成 ['a', 'b']
-//   2. 把下面這段放回 index.html 頂列 <div class="status" …> 之後、</div>（.bar-in 結尾）之前：
-//      <div class="theme-switch" role="group" aria-label="畫面主題">
-//        <button type="button" data-theme-btn="a" aria-pressed="false" title="帳冊：紙本帳冊的質感">帳冊</button>
-//        <button type="button" data-theme-btn="b" aria-pressed="true" title="精密儀表：適合投影">儀表</button>
-//      </div>
-//   3. tests/theme.test.js 跟著改
-const ENABLED_THEMES = ['b'];
 
 // ============================================================
 // 安全狀態：對外連線、被擋下的連線、瀏覽器儲存
@@ -105,16 +90,6 @@ function updateLive() {
   st.textContent = String(n);
   st.dataset.tone = n ? 'bad' : 'ok';
   if ($('[data-tech]')?.open) renderTech();
-}
-
-// ============================================================
-// 主題切換（不存儲存空間；重新整理回到預設）
-// ============================================================
-function setTheme(t) {
-  if (!THEMES[t] || !ENABLED_THEMES.includes(t)) return;
-  document.documentElement.dataset.theme = t;
-  for (const b of $$('[data-theme-btn]')) b.setAttribute('aria-pressed', String(b.dataset.themeBtn === t));
-  renderTech();
 }
 
 // ============================================================
@@ -469,9 +444,9 @@ function renderReportBody() {
         : empty(base.rows ? '這個基準月沒有毛利異常的客戶。' : `基準月 ${r.baseMonth} 沒有任何交易，所以無法判斷毛利異常（不是每家都正常）。可以把基準日改到有交易的月份再看。`)),
     block('各客戶逐月毛利率', '每格下方的小字是和前一個月比的變化（個百分點）',
       table(['客戶', { text: '期間收入', class: 'r' }, ...r.months.map((m) => ({ text: m, class: `r${m === r.baseMonth ? ' is-base' : ''}` }))], matrixRows, { class: 'tbl--matrix', wrapClass: 'scroll-x' })),
-    el('div', { class: 'two' },
-      block('逾期帳款', `到基準日仍未收款，且到期日早於 ${r.closingDate}`, r.overdue.length ? [overdueList, el('p', { class: 'block-total' }, '合計 ', money(r.overdueTotal), ' 元')] : empty('到基準日沒有逾期帳款。')),
-      block('低於成本明細', '單價（或回推單價）低於單位成本的明細，依訂單分組', r.belowCost.length ? el('div', { class: 'orders scroll-x' }, belowBlocks) : empty('期間內沒有低於成本的明細。'))));
+    // 逾期帳款與低於成本明細各佔整列寬：低於成本的表有 8 欄，半寬放不下（桌面也要完整顯示，不用左右滑）
+    block('逾期帳款', `到基準日仍未收款，且到期日早於 ${r.closingDate}`, r.overdue.length ? [overdueList, el('p', { class: 'block-total' }, '合計 ', money(r.overdueTotal), ' 元')] : empty('到基準日沒有逾期帳款。')),
+    block('低於成本明細', '單價（或回推單價）低於單位成本的明細，依訂單分組', r.belowCost.length ? el('div', { class: 'orders' }, belowBlocks) : empty('期間內沒有低於成本的明細。')));
 }
 
 // ============================================================
@@ -680,7 +655,6 @@ function renderTech() {
     ['未預期錯誤', m ? `${fmtInt(m.unexpected)} 次` : '—', m?.unexpected ? 'bad' : null],
     ['代號數', s && !s.failed ? `${s.codes.size} 個（只在這個分頁的記憶體）` : '—'],
     ['自我檢查比對', s?.check ? `${CHECK_GROUPS.map((g) => `${g.label} ${s.check.counts[g.id]}`).join('、')}、${PRICE_GROUP.label} ${s.check.counts.price} 個值` : '尚未產生交接包'],
-    ['畫面主題', ENABLED_THEMES.length > 1 ? `${THEMES[document.documentElement.dataset.theme] || ''}（不存進瀏覽器；重新整理回到預設）` : `${THEMES[document.documentElement.dataset.theme] || ''}（目前只提供這一種）`],
     ['版本', APP_VERSION],
   ];
   const tech = [];
@@ -765,9 +739,6 @@ function bind() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => e.preventDefault());
 
-  // 切換按鈕目前不在畫面上（恢復方法見 ENABLED_THEMES），這行找不到按鈕就不會綁任何事件
-  for (const b of $$('[data-theme-btn]')) b.addEventListener('click', () => setTheme(b.dataset.themeBtn));
-
   $('[data-closing]').addEventListener('change', (e) => {
     const v = e.target.value;
     if (!v) return;
@@ -840,7 +811,6 @@ function gotoCustomer(key) {
 }
 
 export function boot() {
-  setTheme(DEFAULT_THEME);
   document.documentElement.classList.add('is-ready');
   watchStorage();
   watchNetwork();
