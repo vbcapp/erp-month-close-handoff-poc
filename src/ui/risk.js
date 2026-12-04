@@ -14,7 +14,7 @@ import { customerRisk, heatRow, RISK_QUADRANTS } from '../calc/risk.js';
 import { quadAxis } from '../calc/insights.js';
 import { el } from './dom.js';
 import { svg, monthShort } from './charts.js';
-import { tickMoney } from './insights.js';
+import { tickMoney, medianNote } from './insights.js';
 
 const r2 = (x) => Math.round(x * 100) / 100;
 
@@ -79,7 +79,7 @@ export function riskBlock(ctx) {
       el('ul', {}, q.excluded.map((e) => el('li', {}, ctx.custLabel(nameOf(e.key), codeOf(e.key)), el('span', { class: 'rk-why' }, `：${reasonText[e.reason]}`)))))
     : null;
   const narrow = window.matchMedia('(max-width: 767px)').matches; // 手機：不畫泡泡圖、表格直接展開（第四節）
-  const foldNode = ctx.fold('tbl-risk', `排序：象限依優先處理、觀察改善、重點維護、一般監控；同象限依影響金額由大到小。影響金額＝下降點數 ÷ 100 × ${baseMo}收入。`, [tableNode, excludedList], !q.ok || narrow);
+  const foldNode = ctx.fold('tbl-risk', `排序：象限依優先處理、觀察改善、重點維護、一般監控；同象限依影響金額由大到小。影響金額＝下降點數 ÷ 100 × ${baseMo}收入。${q.ok ? medianNote(q.plotted.length) : ''}`, [tableNode, excludedList], !q.ok || narrow);
 
   const scale = (kind) => (kind === 'decade' ? '橫軸越往右收入越多，每一大格是 10 倍。' : '橫軸越往右收入越多，用對數刻度：同樣的距離代表同樣的倍數。');
   if (!q.ok) {
@@ -114,7 +114,7 @@ export function riskBlock(ctx) {
   const alt = `${baseMo} ${q.plotted.length} 家客戶${q.excluded.length ? `（另 ${q.excluded.length} 家沒有畫）` : ''}：`
     + `優先處理 ${c.priority} 家${pri.length ? `（${pri.slice(0, 3).map((p) => nameOf(p.key)).join('、')}${pri.length > 3 ? '等' : ''}）` : ''}、觀察改善 ${c.watch} 家、重點維護 ${c.maintain} 家、一般監控 ${c.monitor} 家。`
     + (top ? `影響金額最大的是${nameOf(top.key)}，約 ${fmtMoney(top.impact)} 元。` : '這個月沒有客戶的毛利率比前期低。');
-  const chart = svg('svg', { class: 'chart chart-risk', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': alt });
+  const chart = svg('svg', { class: 'chart chart-risk', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${alt}${medianNote(q.plotted.length)}` });
   const hide = { 'aria-hidden': 'true' };
   chart.append(
     // 象限底色（只當輔助；角落一定寫名稱和家數）
@@ -206,6 +206,7 @@ export function riskBlock(ctx) {
         el('span', { class: 'lg' }, `單位：下降＝百分點；高於 ${CAP} 或低於 −${CAP} 點的畫在邊上加 ▲／▼`)),
       el('div', { class: 'rk' }, chart, el('div', { class: 'qd-pts' }, points)),
       el('p', { class: 'chart-note' }, `分界：收入中位數 ${wan1(q.medianRevenue)} 萬（畫出來的 ${q.plotted.length} 家）、下降 ${D} 點（同毛利異常的判斷）。`),
+      el('p', { class: 'chart-note' }, medianNote(q.plotted.length)),
       excludedLine ? el('p', { class: 'chart-note rk-note' }, excludedLine) : null,
       q.noneDropped ? el('p', { class: 'chart-note rk-note' }, '這個月沒有客戶的毛利率比前期低。') : null,
       quadTable,

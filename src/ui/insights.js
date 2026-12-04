@@ -377,6 +377,8 @@ function drawChurnLate(x, ctx, n) {
 const Q_NAME = { TR: '大又賺錢的主力客戶', BR: '量大但不賺錢', TL: '量小但賺錢', BL: '量小又不賺錢' };
 const Q_TODO = { TR: '維持關係，優先保住', BR: '檢討報價或折扣，重談價格', TL: '可以多推，看能不能加大訂單', BL: '檢討是否值得繼續花服務成本' };
 // 刻度金額：1 萬以上寫「N 萬」（不是整萬時留 1 位小數，例如 1.2 萬），以下照寫金額（小修 #23）
+/** 中位數的白話說明（本人指示 2026-12-04：「不然一般人不知道什麼是中位數」）；N＝實際畫進圖的家數。4 號與 v2.9 客戶獲利風險共用 */
+export const medianNote = (n) => `中位數＝把這 ${n} 家客戶依收入由小到大排好，排在正中間那一家的收入（家數是偶數時，取中間兩家的平均）。一半客戶收入比它高、一半比它低。`;
 export const tickMoney = (v) => {
   if (v < 10000) return `${fmtInt(v)} 元`;
   const w = roundHalfAway(v / 10000, 1);
@@ -414,7 +416,7 @@ function drawQuadrants(q, ctx, n) {
   const counts = q.counts;
   const qList = (k) => q.plotted.filter((c) => c.quadrant === k).map((c) => custText(ctx, c.key));
   const alt = `近 3 個月 ${q.plotted.length} 家客戶：大又賺錢 ${counts.TR} 家、量大但不賺錢 ${counts.BR} 家${counts.BR ? `（${qList('BR').join('、')}）` : ''}、量小但賺錢 ${counts.TL} 家、量小又不賺錢 ${counts.BL} 家。`;
-  const chart = svg('svg', { class: 'chart chart-quad', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': alt });
+  const chart = svg('svg', { class: 'chart chart-quad', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${alt}${medianNote(q.plotted.length)}` });
   const medX = xs(q.medianRevenue); const cmY = ys(q.companyMargin * 100);
   chart.append(
     svg('rect', { class: 'qd-frame', x: L, y: T, width: PW, height: PH }),
@@ -456,13 +458,14 @@ function drawQuadrants(q, ctx, n) {
     unitNote(`期間：${monthsLabel(q.months, q.months[q.months.length - 1])}（近 3 個月）。收入單位元；毛利率 %；低於 −50% 的點畫在底邊加 ▼。按圓點看這家客戶的逐月毛利率。`),
     legend([['lg-dot lg-dot--warn', '有逾期（越大越多）'], ['lg-dot lg-dot--cool-hollow', '沒有逾期']]),
     el('div', { class: 'qd' }, chart, el('div', { class: 'qd-pts' }, points)),
+    note(medianNote(q.plotted.length)),
     q.bigLoss.length ? el('div', { class: 'ins-drivers-wrap' },
       el('p', { class: 'ins-sub-h is-main' }, `${Q_NAME.BR}（${q.bigLoss.length} 家，依收入）`),
       el('ul', { class: 'ins-drivers' }, q.bigLoss.map((c) => el('li', {}, `${custText(ctx, c.key)}：收入 ${fmtMoney(c.revenue)} 元、毛利率 ${fmtPct(c.margin)}`))),
       todo(`${Q_TODO.BR}。`)) : null,
     el('ul', { class: 'qd-todo' }, ['TR', 'TL', 'BL'].filter((k) => counts[k]).map((k) => el('li', {}, el('strong', {}, `${Q_NAME[k]}：`), `${Q_TODO[k]}。`))),
     excludedNote,
-    ctx.fold(`ins-tbl-${n}`, null, tableNode, window.matchMedia('(max-width: 479px)').matches), // 手機窄畫面不畫圖，表格直接展開
+    ctx.fold(`ins-tbl-${n}`, medianNote(q.plotted.length), tableNode, window.matchMedia('(max-width: 479px)').matches), // 手機窄畫面不畫圖，表格直接展開
   ];
 }
 

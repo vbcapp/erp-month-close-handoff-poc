@@ -119,3 +119,8 @@ test('B 用主報表算出來的格子：起點與分級，不改格內數字', 
   assert.equal(h.cells[R.months.indexOf('2026-02')].level, 'na'); // 2 月沒有交易
   assert.equal(h.cells[R.months.indexOf('2026-03')].level, 'd3'); // 30% → 20%
 });
+
+test('中位數的白話說明句（4 號與客戶獲利風險共用；N＝畫進圖的家數）', async () => {
+  const { medianNote } = await import('../src/ui/insights.js');
+  assert.equal(medianNote(30), '中位數＝把這 30 家客戶依收入由小到大排好，排在正中間那一家的收入（家數是偶數時，取中間兩家的平均）。一半客戶收入比它高、一半比它低。');
+});
