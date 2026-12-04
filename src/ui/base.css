@@ -284,9 +284,6 @@ tr.is-flash { animation: flash 1.6s var(--ease); }
 /* v2.7 1-3 小修：報表區（圖、圖下說明、看數字表格、進階洞察）的灰字對比 ≥ 4.5:1。--ink-3 在這一區改指向 --c-muted-ink；
    --ink-3 拿來畫的線也跟著深一點。--c-muted 只畫點、條、線，不當字色。 */
 #sec-report { --ink-3: var(--c-muted-ink); }
-.kpi-main { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0 10px; }
-.kpi-trend { flex: 0 0 auto; margin: 0 0 8px; }
-.kpi-trend--none { font-size: 11.5px; color: var(--c-muted-ink); max-width: 10em; text-align: right; line-height: 1.4; }
 .spark { display: block; overflow: visible; }
 .spark-line { fill: none; stroke: var(--ink-2); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .spark-dot, .spark-end { fill: var(--ink-2); }
@@ -323,6 +320,9 @@ tr.is-flash { animation: flash 1.6s var(--ease); }
 .chart .mval { fill: var(--ink-2); }
 .chart .mval.is-base { fill: var(--ink); font-weight: 600; }
 .chart .mval.is-low { fill: var(--c-bad); }
+/* 逐月毛利率的期間平均線（取代原本的 10% 偏低門檻線）：中性深藍虛線，不用紅色 */
+.avg-line { stroke: var(--c-cool); stroke-width: 1.3; stroke-dasharray: 5 4; }
+.chart .avg-label { font-family: var(--font-ui); fill: var(--c-cool); }
 .chart .axis-month { fill: var(--ink-2); font-size: 12px; }
 .chart .axis-month.is-base { fill: var(--ink); font-weight: 600; }
 .chart .axis-year { font-size: 10px; }
@@ -758,7 +758,6 @@ html.drawer-open { overflow: hidden; }
   .lr-amt { grid-column: 3; grid-row: 1; }
 }
 @media (max-width: 767px) {
-  @container (max-width: 239px) { .kpi-trend { display: none; } }
   /* v2.8 進階洞察（第八節，本輪不驗收） */
   .ins-toggle { min-height: 44px; }
   .ins-panel { padding-left: 6px; }

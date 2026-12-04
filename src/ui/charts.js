@@ -41,35 +41,6 @@ export function fmtWan(revenue) {
 const pctText = (ratio) => fmtPct(ratio) ?? '';
 
 // ------------------------------------------------------------
-// 3-1 結論卡的趨勢小線
-// ------------------------------------------------------------
-/**
- * @param {(number|null)[]} values null＝斷開、不畫點
- * @returns {SVGElement} 純裝飾（aria-hidden），文字替代另外放在卡片裡
- */
-export function sparkline(values, { w = 120, h = 32, pad = 4 } = {}) {
-  const node = svg('svg', { class: 'spark', viewBox: `0 0 ${w} ${h}`, width: w, height: h, 'aria-hidden': 'true', focusable: 'false' });
-  const nums = values.filter((v) => v != null);
-  if (!nums.length) return node;
-  const lo = Math.min(...nums);
-  const hi = Math.max(...nums);
-  const x = (i) => r2(values.length === 1 ? w / 2 : pad + (i * (w - pad * 2 - 3)) / (values.length - 1));
-  const y = (v) => r2(hi === lo ? h / 2 : h - pad - ((v - lo) / (hi - lo)) * (h - pad * 2));
-  // 連續有值的月份連成一段；無交易的月份斷開
-  let seg = [];
-  const flush = () => {
-    if (seg.length === 1) node.append(svg('circle', { class: 'spark-dot', cx: seg[0][0], cy: seg[0][1], r: 1.6 }));
-    if (seg.length > 1) node.append(svg('polyline', { class: 'spark-line', points: seg.map((p) => p.join(',')).join(' ') }));
-    seg = [];
-  };
-  values.forEach((v, i) => { if (v == null) flush(); else seg.push([x(i), y(v)]); });
-  flush();
-  const last = values.length - 1;
-  if (values[last] != null) node.append(svg('circle', { class: 'spark-end', cx: x(last), cy: y(values[last]), r: 3 }));
-  return node;
-}
-
-// ------------------------------------------------------------
 // 3-2 全公司逐月：上＝收入直條、下＝毛利率折線，共用同一條月份軸
 // ------------------------------------------------------------
 /**
@@ -84,7 +55,6 @@ export function monthlyCharts(rows, o) {
   const slot = (W - L - R) / n;
   const cx = (i) => r2(L + slot * (i + 0.5));
   const barW = r2(Math.min(34, slot * 0.56));
-  const low = MARGIN_ALERT.lowMarginPct;
 
   // ---------- 上圖：收入直條（y 軸從 0 開始） ----------
   const revs = rows.filter((m) => m.rows).map((m) => m.revenue);
@@ -124,11 +94,14 @@ export function monthlyCharts(rows, o) {
     }
   });
 
-  // ---------- 下圖：毛利率折線（包含 0 與 10%，再涵蓋所有點） ----------
+  // ---------- 下圖：毛利率折線（包含 0 與期間平均，再涵蓋所有點） ----------
+  // 虛線＝期間平均毛利率（o.avgMargin，和毛利率卡「期間平均」同一個值）；本人指示拿掉 10% 偏低門檻線
+  const avg = o.avgMargin == null ? null : o.avgMargin * 100;
   const pts = rows.map((m) => (m.rows && m.margin != null && !m.negative ? m.margin * 100 : null));
   const vals = pts.filter((v) => v != null);
-  let lo = Math.min(0, low, ...vals);
-  let hi = Math.max(0, low, ...vals);
+  const refs = avg == null ? [0] : [0, avg];
+  let lo = Math.min(...refs, ...vals);
+  let hi = Math.max(...refs, ...vals);
   const padY = (hi - lo) * 0.12 || 5;
   lo -= padY; hi += padY;
   const T2 = 18;
@@ -140,9 +113,13 @@ export function monthlyCharts(rows, o) {
     svg('text', { class: 'axis-unit', x: 4, y: 12, 'aria-hidden': 'true' }, '%'),
     svg('line', { class: 'axis-zero', x1: L - 6, x2: W - R + 6, y1: y(0), y2: y(0), 'aria-hidden': 'true' }),
     svg('text', { class: 'axis-tick', x: L - 10, y: y(0) + 4, 'text-anchor': 'end', 'aria-hidden': 'true' }, '0%'),
-    svg('line', { class: 'threshold', x1: L - 6, x2: W - R + 6, y1: y(low), y2: y(low) }),
-    svg('text', { class: 'threshold-label', x: W - R + 10, y: y(low) + 4 }, `${low}% 偏低門檻`),
   );
+  if (avg != null) {
+    bot.append(
+      svg('line', { class: 'avg-line', x1: L - 6, x2: W - R + 6, y1: y(avg), y2: y(avg) }),
+      svg('text', { class: 'avg-label', x: W - R + 10, y: y(avg) + 4 }, `期間平均 ${pctText(o.avgMargin)}`),
+    );
+  }
   let seg = [];
   const flush = () => { if (seg.length > 1) bot.append(svg('polyline', { class: 'mline', points: seg.map((p) => p.join(',')).join(' ') })); seg = []; };
   pts.forEach((v, i) => { if (v == null) flush(); else seg.push([cx(i), y(v)]); });
@@ -154,7 +131,7 @@ export function monthlyCharts(rows, o) {
     if (v != null) {
       bot.append(
         svg('circle', { class: `mdot${isBase ? ' is-base' : ''}`, cx: x, cy: y(v), r: isBase ? 5 : 3.5 }),
-        svg('text', { class: `mval${isBase ? ' is-base' : ''}${v < low ? ' is-low' : ''}`, x, y: y(v) - 9, 'text-anchor': 'middle' }, pctText(m.margin)),
+        svg('text', { class: `mval${isBase ? ' is-base' : ''}`, x, y: y(v) - 9, 'text-anchor': 'middle' }, pctText(m.margin)),
       );
     }
     // 月份軸只在下圖出一次；跨年時一月和第一個月加年份
