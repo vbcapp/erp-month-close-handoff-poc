@@ -15,6 +15,7 @@ import { quadAxis } from '../calc/insights.js';
 import { el } from './dom.js';
 import { svg, monthShort } from './charts.js';
 import { tickMoney, medianNote } from './insights.js';
+import { placeLabels } from './labelPlace.js';
 
 const r2 = (x) => Math.round(x * 100) / 100;
 
@@ -30,8 +31,23 @@ const Q = {
 const wan1 = (v) => roundHalfAway(v / 10000, 1).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 /** 名稱前 6 個字，超過加「…」（以字元算，不切壞中文字） */
 const short6 = (name) => { const a = Array.from(name); return a.length > 6 ? `${a.slice(0, 6).join('')}…` : name; };
-/** 估計 11px 標籤的寬度：中日韓字約 11px、其他約 6.2px（只拿來避開重疊，不必很準） */
-const textW = (s) => Array.from(s).reduce((w, ch) => w + (ch.codePointAt(0) > 0x2e80 ? 11.5 : 6.8), 0);
+/** 估計 11px 字的寬度（量不到時的保守值）：全形字與「…」約 11.5px、其他約 6.8px */
+const textW = (s) => Array.from(s).reduce((w, ch) => w + (ch.codePointAt(0) >= 0x2000 ? 11.5 : 6.8), 0);
+/**
+ * 量 11px 介面字型的實際寬度（canvas measureText，不碰網路）；取實量和估計的較大值，寧可多留空間。
+ * 第十七輪驗收 #1：原本只用估計值，實際字比估計寬時兩個名稱會疊在一起。
+ */
+let measureCtx = null;
+const labelW = (s) => {
+  try {
+    if (!measureCtx) {
+      measureCtx = document.createElement('canvas').getContext('2d');
+      const fam = getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() || 'sans-serif';
+      measureCtx.font = `11px ${fam}`;
+    }
+    return Math.max(measureCtx.measureText(s).width * 1.05, textW(s));
+  } catch { return textW(s); }
+};
 
 /**
  * A 客戶獲利風險四象限。
@@ -103,6 +119,9 @@ export function riskBlock(ctx) {
   const span = hi - lo; const pad = span * 0.12 || 2;
   hi = Math.max(hi + pad, D + span * 0.25); // 分界線上方留位置給「優先處理／觀察改善」
   lo = Math.min(lo - pad, -span * 0.15);    // 0 線下方留位置給「0 以下＝毛利率比前期好」
+  // 0 線下方至少 44px（viewBox 單位）：放得下灰字，又不會碰到底邊的「一般監控／重點維護」（第十七輪複查）
+  const BELOW0 = 44;
+  if ((-lo / (hi - lo)) * PH < BELOW0) lo = -(BELOW0 * hi) / (PH - BELOW0);
   const ys = (d) => r2(T + PH - ((capped(d) - lo) / (hi - lo)) * PH);
   const medX = xs(q.medianRevenue); const yD = ys(D); const y0 = ys(0);
   const maxI = Math.max(0, ...q.plotted.map((p) => p.impact));
@@ -155,29 +174,22 @@ export function riskBlock(ctx) {
 
   // 標名稱：「優先處理」全部＋影響金額前 RISK_LABEL_TOP 名；右邊放不下或重疊就往下錯開一行（最多 3 次），還是不行改放左邊
   const labelled = new Set([...pri.map((p) => p.key), ...[...q.plotted].filter((p) => p.drop > 0).sort((a, b) => b.impact - a.impact).slice(0, RISK_LABEL_TOP).map((p) => p.key)]);
-  // 名稱標籤要避開：四個角落的象限名稱、0 線下的灰字、所有泡泡（自己的泡泡靠位移避開）
-  const corner = (text, x, y, end) => { const w = textW(text) * (12.5 / 11); return { x0: end ? x - w : x, x1: end ? x : x + w, y0: y - 12, y1: y + 3 }; };
-  const placed = [
-    corner(`${Q.priority.name} · ${c.priority} 家`, L + PW - 6, T + 16, true), corner(`${Q.watch.name} · ${c.watch} 家`, L + 6, T + 16, false),
-    corner(`${Q.maintain.name} · ${c.maintain} 家`, L + PW - 6, T + PH - 8, true), corner(`${Q.monitor.name} · ${c.monitor} 家`, L + 6, T + PH - 8, false),
-    { x0: L + 6, x1: L + 6 + textW('0 以下＝毛利率比前期好'), y0: y0 + 4, y1: y0 + 17 },
-    ...q.plotted.map((p) => { const rr = radius(p); const cx = xs(p.revenue); const cy = ys(p.drop); return { x0: cx - rr, x1: cx + rr, y0: cy - rr, y1: cy + rr }; }),
-  ];
-  const fits = (b) => b.x0 >= L + 2 && b.x1 <= L + PW - 2 && b.y0 >= T + 2 && b.y1 <= T + PH - 2 && !placed.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
-  for (const p of [...q.plotted].filter((x) => labelled.has(x.key)).sort((a, b) => b.impact - a.impact)) {
-    const text = `${short6(nameOf(p.key))} ${codeOf(p.key)}`.trim();
-    const w = textW(text); const cx = xs(p.revenue); const cy = ys(p.drop); const rr = radius(p);
-    const box = (side, k) => { const y = cy + 4 + k * 14; const x0 = side === 'r' ? cx + rr + 4 : cx - rr - 4 - w; return { x0, x1: x0 + w, y0: y - 10, y1: y + 3, y, side }; };
-    let b = null;
-    // 先右邊往下錯開最多 3 次，再左邊；都不行再試往上錯開；還是擠不下就放左邊（不超出圖框）
-    for (const ks of [[0, 1, 2, 3], [-1, -2, -3]]) {
-      for (const side of ['r', 'l']) { for (const k of ks) { const t = box(side, k); if (!b && fits(t)) b = t; } }
-      if (b) break;
-    }
-    if (!b) { b = box('l', 0); b.x0 = Math.max(L + 2, b.x0); b.x1 = b.x0 + w; }
-    placed.push(b);
-    chart.append(svg('text', { class: 'rk-name', x: r2(b.x0), y: r2(b.y), ...hide }, text));
-  }
+  // 名稱標籤：一定要避開其他名稱、四個角落的象限名稱、0 線下的灰字；盡量避開泡泡。擺法見 labelPlace.js（放不下就不標，名稱絕不互疊）
+  const corner = (text, x, y, end) => { const w = labelW(text) * (12.5 / 11); return { x0: end ? x - w : x, x1: end ? x : x + w, y0: y - 13, y1: y + 4 }; };
+  const labels = placeLabels(
+    [...q.plotted].filter((x) => labelled.has(x.key)).sort((a, b) => b.impact - a.impact)
+      .map((p) => ({ key: p.key, text: `${short6(nameOf(p.key))} ${codeOf(p.key)}`.trim(), cx: xs(p.revenue), cy: ys(p.drop), r: radius(p) })),
+    {
+      hard: [
+        corner(`${Q.priority.name} · ${c.priority} 家`, L + PW - 6, T + 16, true), corner(`${Q.watch.name} · ${c.watch} 家`, L + 6, T + 16, false),
+        corner(`${Q.maintain.name} · ${c.maintain} 家`, L + PW - 6, T + PH - 8, true), corner(`${Q.monitor.name} · ${c.monitor} 家`, L + 6, T + PH - 8, false),
+        { x0: L + 6, x1: L + 6 + labelW('0 以下＝毛利率比前期好'), y0: y0 + 3, y1: y0 + 18 },
+      ],
+      soft: q.plotted.map((p) => { const rr = radius(p); const cx = xs(p.revenue); const cy = ys(p.drop); return { x0: cx - rr, x1: cx + rr, y0: cy - rr, y1: cy + rr }; }),
+      frame: { x0: L + 2, x1: L + PW - 2, y0: T + 2, y1: T + PH - 2 },
+      width: labelW,
+    });
+  for (const lb of labels) chart.append(svg('text', { class: 'rk-name', x: r2(lb.x), y: r2(lb.y), 'data-key': lb.key, ...hide }, lb.text));
 
   // 每一點是一個按鈕（滑鼠滑過、Tab 都看得到完整說明；按下捲到熱力圖該家那一列）；大的先畫、小的後畫
   const points = [...q.plotted].sort((a, b) => radius(b) - radius(a)).map((p) => {

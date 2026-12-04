@@ -753,7 +753,9 @@ td.rk-drop.is-up-q { color: var(--bad); font-weight: 600; }
 .rk-why { color: var(--ink-2); }
 
 /* ---------- v2.9 各客戶逐月毛利率：熱力圖（同一張表格，格子加底色；第二節） ---------- */
-.tbl--heat td.heat { border: 1px solid #fff; color: var(--ink); }
+.tbl--heat td.heat { position: relative; border: 1px solid #fff; color: var(--ink); }
+/* 第十七輪 #3：每格的 .sr-only 文字以格子／表格外框為定位基準，月份多時只在表格框內左右捲，不把整頁撐寬 */
+.scroll-x { position: relative; }
 .tbl--heat td.heat--up { background: var(--heat-up); }
 .tbl--heat td.heat--stable { background: #fff; }
 .tbl--heat td.heat--d1 { background: var(--heat-d1); }
@@ -762,7 +764,7 @@ td.rk-drop.is-up-q { color: var(--bad); font-weight: 600; }
 .tbl--heat td.heat--d3 .num, .tbl--heat td.heat--d3 .neg { color: #fff; }
 .tbl--heat td.heat--na { background: var(--heat-na); }
 .tbl--heat td.heat:not(.heat--d3) .neg { color: var(--ink); } /* 負毛利率的紅字在橘底上對比不夠；負號已經看得出來 */
-.tbl--heat td.heat--na .na { color: var(--c-muted-ink); }
+.tbl--heat td.heat--na .na { color: var(--ink-2); } /* 第十七輪 #2：灰底 #E4E7EB 上 --c-muted-ink 只有 4.38:1，改 --ink-2（約 6.5:1） */
 .tbl--heat td.heat--na .neg-note { color: #7a4f00; }
 .tbl--heat td.heat.is-base { box-shadow: inset 0 0 0 2px var(--accent-line); }
 .tbl--heat td.heat--d3.is-base { box-shadow: inset 0 0 0 2px #fff; }
@@ -776,7 +778,7 @@ td.rk-drop.is-up-q { color: var(--bad); font-weight: 600; }
 .heat-sw.heat--d1 { background: var(--heat-d1); }
 .heat-sw.heat--d2 { background: var(--heat-d2); }
 .heat-sw.heat--d3 { background: var(--heat-d3); }
-.heat-sw.heat--na { background: var(--heat-na); }
+.heat-sw.heat--na { background: var(--heat-na); border-color: #b9c0c8; } /* 圖例灰色塊：和灰格同底色，外框加深一點才看得出邊 */
 /* 5 號業務員 */
 .rep-head, .rep-row { display: grid; grid-template-columns: minmax(0, 210px) repeat(3, minmax(0, 1fr)); gap: 18px; }
 .rep-head { padding: 0 4px 6px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--c-muted-ink); }
