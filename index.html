@@ -41,11 +41,11 @@
 
     <nav class="steps" aria-label="步驟">
       <ol>
-        <li data-step="upload"><a href="#sec-upload"><span class="step-n" data-a="壹" data-b="01"></span><span class="step-t">上傳匯出檔</span><span class="step-d" data-step-note="upload">ERP 訂單明細 CSV</span></a></li>
-        <li data-step="report"><a href="#sec-report"><span class="step-n" data-a="貳" data-b="02"></span><span class="step-t">月結報表</span><span class="step-d" data-step-note="report">毛利、逾期、低於成本</span></a></li>
-        <li data-step="issues"><a href="#sec-issues"><span class="step-n" data-a="參" data-b="03"></span><span class="step-t">資料檢查</span><span class="step-d" data-step-note="issues">沒算進報表的列與原因</span></a></li>
-        <li data-step="handoff"><a href="#sec-handoff"><span class="step-n" data-a="肆" data-b="04"></span><span class="step-t">AI 交接包</span><span class="step-d" data-step-note="handoff">只有代號與彙總數字</span></a></li>
-        <li data-step="restore"><a href="#sec-restore"><span class="step-n" data-a="伍" data-b="05"></span><span class="step-t">貼回還原</span><span class="step-d" data-step-note="restore">代號換回客戶名稱</span></a></li>
+        <li data-step="upload"><a href="#sec-upload"><span class="step-n" data-b="01"></span><span class="step-t">上傳匯出檔</span><span class="step-d" data-step-note="upload">ERP 訂單明細 CSV</span></a></li>
+        <li data-step="report"><a href="#sec-report"><span class="step-n" data-b="02"></span><span class="step-t">月結報表</span><span class="step-d" data-step-note="report">毛利、逾期、低於成本</span></a></li>
+        <li data-step="issues"><a href="#sec-issues"><span class="step-n" data-b="03"></span><span class="step-t">資料檢查</span><span class="step-d" data-step-note="issues">沒算進報表的列與原因</span></a></li>
+        <li data-step="handoff"><a href="#sec-handoff"><span class="step-n" data-b="04"></span><span class="step-t">AI 交接包</span><span class="step-d" data-step-note="handoff">只有代號與彙總數字</span></a></li>
+        <li data-step="restore"><a href="#sec-restore"><span class="step-n" data-b="05"></span><span class="step-t">貼回還原</span><span class="step-d" data-step-note="restore">代號換回客戶名稱</span></a></li>
       </ol>
       <p class="steps-foot">原始資料與代號對照表只在這個分頁的記憶體裡，關掉分頁就消失。</p>
     </nav>
@@ -54,7 +54,7 @@
       <!-- 壹 上傳 -->
       <section id="sec-upload" class="sec reveal" aria-labelledby="up-h">
         <div class="sec-head">
-          <h2 id="up-h" class="sec-h"><span class="sec-n" data-a="壹" data-b="01"></span>上傳 ERP 匯出檔</h2>
+          <h2 id="up-h" class="sec-h"><span class="sec-n" data-b="01"></span>上傳 ERP 匯出檔</h2>
           <span class="hint">CSV · 20 欄 · UTF-8 或 Big5</span>
         </div>
         <label class="dropzone" data-dropzone tabindex="0">
@@ -71,7 +71,7 @@
       <!-- 貳 月結報表 -->
       <section id="sec-report" class="sec" aria-labelledby="rp-h" data-needs-data hidden>
         <div class="sec-head">
-          <h2 id="rp-h" class="sec-h"><span class="sec-n" data-a="貳" data-b="02"></span>月結報表</h2>
+          <h2 id="rp-h" class="sec-h"><span class="sec-n" data-b="02"></span>月結報表</h2>
           <div class="closing">
             <label for="closing-date">結帳基準日</label>
             <input id="closing-date" type="date" data-closing />
@@ -85,7 +85,7 @@
       <!-- 參 資料檢查 -->
       <section id="sec-issues" class="sec" aria-labelledby="is-h" data-needs-data hidden>
         <div class="sec-head">
-          <h2 id="is-h" class="sec-h"><span class="sec-n" data-a="參" data-b="03"></span>資料檢查</h2>
+          <h2 id="is-h" class="sec-h"><span class="sec-n" data-b="03"></span>資料檢查</h2>
           <span class="hint">有問題的列不會算進報表，請回 ERP 修正後重新上傳</span>
         </div>
         <div data-slot="issues"></div>
@@ -94,7 +94,7 @@
       <!-- 肆 AI 交接包 -->
       <section id="sec-handoff" class="sec" aria-labelledby="ho-h" data-needs-data hidden>
         <div class="sec-head">
-          <h2 id="ho-h" class="sec-h"><span class="sec-n" data-a="肆" data-b="04"></span>AI 交接包</h2>
+          <h2 id="ho-h" class="sec-h"><span class="sec-n" data-b="04"></span>AI 交接包</h2>
           <span class="hint">只有代號與彙總數字 · 畫面＝複製＝下載</span>
         </div>
         <div class="handoff-start" data-slot="handoff-start">
@@ -107,7 +107,7 @@
       <!-- 伍 貼回還原 -->
       <section id="sec-restore" class="sec" aria-labelledby="rs-h">
         <div class="sec-head">
-          <h2 id="rs-h" class="sec-h"><span class="sec-n" data-a="伍" data-b="05"></span>貼回 AI 回覆，換回客戶名稱</h2>
+          <h2 id="rs-h" class="sec-h"><span class="sec-n" data-b="05"></span>貼回 AI 回覆，換回客戶名稱</h2>
           <span class="hint">回覆一律當純文字，不執行任何內容</span>
         </div>
         <div class="restore-in">

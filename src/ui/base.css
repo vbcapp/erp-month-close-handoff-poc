@@ -238,7 +238,8 @@ tr.is-flash { animation: flash 1.6s var(--ease); }
 /* 逾期 */
 .overdue { list-style: none; margin: 0; padding: 0; }
 .od { border-bottom: 1px solid var(--line-2); }
-.od summary { display: grid; grid-template-columns: minmax(0, 1fr) 70px 64px 100px 12px; align-items: center; gap: 12px; padding: 11px 4px; cursor: pointer; list-style: none; }
+/* 名稱欄最寬 320px，中間的金額長條吃掉剩下的寬度，全寬時不會「名稱在最左、金額在最右、中間一大片空白」 */
+.od summary { display: grid; grid-template-columns: minmax(0, 320px) minmax(70px, 1fr) 64px 100px 12px; align-items: center; gap: 12px; padding: 11px 4px; cursor: pointer; list-style: none; }
 .od summary::-webkit-details-marker { display: none; }
 .od summary:hover { background: var(--row-hover); }
 .od-bar { height: 7px; background: var(--track); border-radius: 2px; overflow: hidden; }
