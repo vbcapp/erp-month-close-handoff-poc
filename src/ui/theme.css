@@ -25,6 +25,7 @@
   --bad: #c2311b; --bad-soft: #fbe6e1; --bad-line: #f1c2b8;
   --focus: #e0560a;
   --code-ink: #2c5a78;
+  --sev-low: #2c5a78; --sev-mid: var(--accent); --sev-high: var(--bad); /* 逾期長條：灰藍／橘／紅 */
   --row-hover: #f3f6f9;
   --row-hover-solid: #f3f6f9;
   --base-col: rgba(224, 86, 10, .05);
@@ -137,9 +138,7 @@
 :root .tbl tr.is-base th::after { content: '基準月'; margin-left: 8px; font-family: var(--font-ui); font-size: 10.5px; color: var(--accent-ink); border: 1px solid var(--accent-line); padding: 0 5px; border-radius: 4px; }
 :root .code { color: #2c5a78; }
 :root .od-bar { background-image: repeating-linear-gradient(90deg, transparent 0 9px, rgba(255, 255, 255, .9) 9px 10px); }
-:root .bar-fill { background: #2c5a78; }
-:root .sev-mid .bar-fill { background: var(--accent); }
-:root .sev-high .bar-fill { background: var(--bad); }
+
 
 /* ---------- 交接包：終端機 ---------- */
 :root .term .btn-primary { background: var(--accent); }

@@ -181,6 +181,30 @@ function block(title, sub, body, attrs = {}) {
     body);
 }
 
+/**
+ * 逾期帳款的顏色說明：顏色看這家客戶拖最久的那一筆，門檻取自 OVERDUE_BUCKETS（不寫死天數）。
+ * 窄畫面不畫長條，只剩「天數變紅」，所以說明換成那一句。
+ */
+function overdueKey() {
+  const [b1, b2] = OVERDUE_BUCKETS;
+  const sw = (sev, text) => el('span', { class: `od-key-item sev-${sev}` }, el('span', { class: 'od-sw', 'aria-hidden': 'true' }), text);
+  return el('p', { class: 'od-key' },
+    el('span', { class: 'od-key-bars' },
+      '長條越長＝未收越多（最多那家畫滿格）；顏色看拖最久的那一筆：',
+      sw('low', `灰藍＝${b1} 天內`), '、', sw('mid', `橘＝${b1 + 1}～${b2} 天`), '、', sw('high', `紅＝超過 ${b2} 天`)),
+    el('span', { class: 'od-key-days' }, `天數是紅色＝拖最久的那一筆超過 ${b2} 天`));
+}
+
+/** 逾期帳款的欄位標題：和每家客戶那一列同一套欄寬。只給眼睛看，讀螢幕軟體不唸（每列的內容本身有說明）。 */
+function overdueCols() {
+  return el('div', { class: 'od-cols', 'aria-hidden': 'true' },
+    el('span', {}, '客戶'),
+    el('span', { class: 'od-cols-bar' }, '未收金額比較'),
+    el('span', { class: 'r' }, '最長逾期'),
+    el('span', { class: 'r' }, el('span', { class: 'od-cols-l' }, '未收金額'), el('span', { class: 'od-cols-l' }, '（元，未稅）')),
+    el('span', {}));
+}
+
 function empty(text) {
   return el('p', { class: 'empty' }, el('span', { class: 'empty-ico', 'aria-hidden': 'true' }), text);
 }
@@ -573,7 +597,7 @@ function renderReportBody() {
     block('各客戶逐月毛利率', '每格下方的小字是和前一個月比的變化（個百分點）',
       table(['客戶', { text: '期間收入', class: 'r' }, ...r.months.map((m) => ({ text: m, class: `r${m === r.baseMonth ? ' is-base' : ''}` }))], matrixRows, { class: 'tbl--matrix', wrapClass: 'scroll-x' })),
     // 逾期帳款與低於成本明細各佔整列寬：低於成本的表有 8 欄，半寬放不下（桌面也要完整顯示，不用左右滑）
-    block('逾期帳款', `到基準日仍未收款，且到期日早於 ${r.closingDate}`, r.overdue.length ? [overdueList, el('p', { class: 'block-total' }, '合計 ', money(r.overdueTotal), ' 元')] : empty('到基準日沒有逾期帳款。')),
+    block('逾期帳款', `到基準日仍未收款，且到期日早於 ${r.closingDate}`, r.overdue.length ? [overdueKey(), overdueCols(), overdueList, el('p', { class: 'block-total' }, '合計 ', money(r.overdueTotal), ' 元')] : empty('到基準日沒有逾期帳款。')),
     block('低於成本明細', '單價（或回推單價）低於單位成本的明細，依訂單分組', r.belowCost.length ? el('div', { class: 'orders' }, belowBlocks) : empty('期間內沒有低於成本的明細。')));
 }
 
