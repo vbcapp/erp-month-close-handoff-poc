@@ -48,6 +48,33 @@ export function leaderOf(box, it) {
 }
 
 /**
+ * 畫的時候用名稱的實際字寬把引線接好（第十七輪補測三）。
+ * 擺放用的外框寬度故意估得比實際字寬（寧可多留空間不互疊），所以有引線的名稱改成「靠泡泡那一邊對齊」：
+ *   泡泡在名稱右邊 → 字的右緣貼外框右緣（text-anchor: end）；泡泡在名稱左邊 → 字的左緣貼外框左緣（start）；
+ *   泡泡在名稱正上方／正下方（左右有重疊）→ 字在外框裡置中（middle）。
+ * 引線起點改成實際的字（左右以字寬為準、上下以字框為準）上離泡泡最近的點，終點在泡泡邊緣。實際字框一定在擺放外框裡面；
+ * 萬一新的引線會穿過別的名稱或一定要避開的字，就保留擺放時的引線（那條已經檢查過）。
+ * @param {{ box: any, leader: any }} lb placeLabels 放好的一個名稱
+ * @param {{ cx: number, cy: number, r: number }} it 它的泡泡
+ * @param {number} textW 實際字寬（量不到時給 0，就用外框寬度）
+ * @param {any[]} others 其他名稱的外框和一定要避開的字
+ * @returns {{ x: number, anchor: 'start'|'middle'|'end', leader: any }}
+ */
+export function attachLeader(lb, it, textW, others = []) {
+  const { box } = lb;
+  const w = textW > 0 ? Math.min(textW, box.x1 - box.x0 - PAD * 2) : box.x1 - box.x0 - PAD * 2;
+  let x; let anchor; let t0;
+  if (!lb.leader || it.cx < box.x0) { anchor = 'start'; x = box.x0 + PAD; t0 = x; }
+  else if (it.cx > box.x1) { anchor = 'end'; x = box.x1 - PAD; t0 = x - w; }
+  else { anchor = 'middle'; x = (box.x0 + box.x1) / 2; t0 = x - w / 2; }
+  if (!lb.leader) return { x, anchor, leader: null };
+  const real = { x0: t0, x1: t0 + w, y0: box.y0, y1: box.y1 }; // 字本身的左右邊（不含外框留白），引線直接接在字邊
+  const l = leaderOf(real, it);
+  const seg = [{ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }];
+  return { x, anchor, leader: others.some((o) => segmentHitsBox(...seg, o)) ? lb.leader : l };
+}
+
+/**
  * @param {{ key: string, text: string, cx: number, cy: number, r: number, region?: {x0:number,x1:number,y0:number,y1:number} }[]} items 依優先順序（先放的先搶位置）
  * @param {{ hard?: any[], soft?: any[], frame: {x0:number,x1:number,y0:number,y1:number}, width: (text: string) => number }} o
  *   hard：一定要避開（象限名稱、0 線下灰字）；soft：盡量避開（泡泡）；region：該泡泡所在的區（沒給就是整個 frame）

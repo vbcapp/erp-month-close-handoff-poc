@@ -15,7 +15,7 @@ import { quadAxis } from '../calc/insights.js';
 import { el } from './dom.js';
 import { svg, monthShort } from './charts.js';
 import { tickMoney, medianNote } from './insights.js';
-import { placeLabels } from './labelPlace.js';
+import { placeLabels, attachLeader } from './labelPlace.js';
 
 const r2 = (x) => Math.round(x * 100) / 100;
 
@@ -188,15 +188,15 @@ export function riskBlock(ctx) {
     corner(`${Q.maintain.name} · ${c.maintain} 家`, L + PW - 6, T + PH - 8, true), corner(`${Q.monitor.name} · ${c.monitor} 家`, L + 6, T + PH - 8, false),
     { x0: L + 6, x1: L + 6 + labelW('0 以下＝毛利率比前期好'), y0: y0 + 3, y1: y0 + 18 },
   ];
-  const layout = (k) => placeLabels(
-    toLabel.map((p) => ({
-      key: p.key, text: `${short6(nameOf(p.key))} ${codeOf(p.key)}`.trim(), cx: xs(p.revenue), cy: ys(p.drop), r: radius(p) * k,
-      // 同一區：左右以中位數線分、上下以 5 點線分，5 點線以下再以 0 線分（判斷和象限歸屬同一套：剛好在線上算右邊／上面）
-      region: {
-        x0: p.revenue >= q.medianRevenue ? medX : L, x1: p.revenue >= q.medianRevenue ? L + PW : medX,
-        y0: p.up ? T : p.drop >= 0 ? yD : y0, y1: p.up ? yD : p.drop >= 0 ? y0 : T + PH,
-      },
-    })),
+  const itemsAt = (k) => toLabel.map((p) => ({
+    key: p.key, text: `${short6(nameOf(p.key))} ${codeOf(p.key)}`.trim(), cx: xs(p.revenue), cy: ys(p.drop), r: radius(p) * k,
+    // 同一區：左右以中位數線分、上下以 5 點線分，5 點線以下再以 0 線分（判斷和象限歸屬同一套：剛好在線上算右邊／上面）
+    region: {
+      x0: p.revenue >= q.medianRevenue ? medX : L, x1: p.revenue >= q.medianRevenue ? L + PW : medX,
+      y0: p.up ? T : p.drop >= 0 ? yD : y0, y1: p.up ? yD : p.drop >= 0 ? y0 : T + PH,
+    },
+    }));
+  const layout = (items, k) => placeLabels(items,
     {
       hard: hardBoxes,
       soft: q.plotted.map((p) => { const rr = radius(p) * k; const cx = xs(p.revenue); const cy = ys(p.drop); return { x0: cx - rr, x1: cx + rr, y0: cy - rr, y1: cy + rr }; }),
@@ -209,25 +209,38 @@ export function riskBlock(ctx) {
   let drawnK = null;
   const drawNames = (k) => {
     drawnK = k;
-    const { placed: labels, skipped: unlabeled } = layout(k);
-    nameLayer.replaceChildren();
+    const items = itemsAt(k);
+    const { placed: labels, skipped: unlabeled } = layout(items, k);
+    const lines = svg('g', {}); const texts = svg('g', {});
+    nameLayer.replaceChildren(lines, texts);
+    // 先照擺放位置寫字、量實際字寬，再把引線接到實際字框靠泡泡那一邊（attachLeader）
     for (const lb of labels) {
-      if (lb.leader) nameLayer.append(svg('line', { class: 'rk-leader', x1: r2(lb.leader.x1), y1: r2(lb.leader.y1), x2: r2(lb.leader.x2), y2: r2(lb.leader.y2), 'data-key': lb.key }));
+      const it = items.find((x) => x.key === lb.key);
+      const t = svg('text', { class: 'rk-name', x: r2(lb.box.x0 + 1), y: r2(lb.y), 'data-key': lb.key, 'data-lines': String(lb.lines) }, lb.text);
+      texts.append(t);
+      let tw = 0;
+      try { tw = t.getComputedTextLength(); } catch { tw = 0; }
+      const others = [...labels.filter((o) => o !== lb).map((o) => o.box), ...hardBoxes];
+      const fit = attachLeader(lb, it, tw, others);
+      t.setAttribute('x', r2(fit.x));
+      if (fit.anchor !== 'start') t.setAttribute('text-anchor', fit.anchor);
+      if (fit.leader) lines.append(svg('line', { class: 'rk-leader', x1: r2(fit.leader.x1), y1: r2(fit.leader.y1), x2: r2(fit.leader.x2), y2: r2(fit.leader.y2), 'data-key': lb.key }));
     }
-    for (const lb of labels) nameLayer.append(svg('text', { class: 'rk-name', x: r2(lb.x), y: r2(lb.y), 'data-key': lb.key, 'data-lines': String(lb.lines) }, lb.text));
     skipNote.textContent = unlabeled.length ? `另有 ${unlabeled.length} 家名稱放不下，請看數字表格。` : '';
     skipNote.hidden = !unlabeled.length;
   };
   drawNames(1); // 還沒放進畫面、量不到寬度時，先當圖寬剛好 720
   if (typeof ResizeObserver !== 'undefined') {
     let pending = false; // 拖拉視窗時一個畫面只重擺一次
+    let measured = false;
     new ResizeObserver(() => {
       if (pending) return;
       pending = true;
       requestAnimationFrame(() => {
         pending = false;
         const w = chart.getBoundingClientRect().width;
-        if (w > 0 && Math.abs(W / w - drawnK) > 0.005) drawNames(W / w);
+        // 第一次放進畫面一定重擺：之前量不到實際字寬
+        if (w > 0 && (!measured || Math.abs(W / w - drawnK) > 0.005)) { measured = true; drawNames(W / w); }
       });
     }).observe(chart);
   }

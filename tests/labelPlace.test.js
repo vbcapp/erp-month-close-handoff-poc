@@ -2,7 +2,7 @@
 // 名稱之間不互疊、留在泡泡所在的同一區、錯開超過 3 行一定有引線、引線不穿過其他名稱、放不下就不標。名稱全部是自製的虛構名稱。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { placeLabels, overlaps, segmentHitsBox, leaderOf, NEAR_LINES, FAR_STEP, MIN_GAP, LABEL_H } from '../src/ui/labelPlace.js';
+import { placeLabels, attachLeader, overlaps, segmentHitsBox, leaderOf, NEAR_LINES, FAR_STEP, MIN_GAP, LABEL_H } from '../src/ui/labelPlace.js';
 
 const frame = { x0: 60, x1: 644, y0: 30, y1: 352 };
 const width = (s) => Array.from(s).length * 11.5;
@@ -176,4 +176,71 @@ test('先放的先搶位置：呼叫端把「優先處理」排在最前面，�
   assert.ok(res1.placed.some((l) => l.key === 'pri'));
   check([a, b], res1);
   assertNoMissedSpot([a, b], res1, { soft });
+});
+
+// ── 第十七輪補測三：引線要接到「實際的字」，不是擺放用的外框 ──────────────────────────
+// 擺放外框故意比實際字寬（這裡模擬實際字比外框窄 15）。畫的時候 attachLeader 讓字靠泡泡那一邊對齊，
+// 引線起點和實際字框的距離 ≤ 2，終點在泡泡邊緣。
+const distToBox = (x, y, b) => Math.hypot(Math.max(b.x0 - x, 0, x - b.x1), Math.max(b.y0 - y, 0, y - b.y1));
+function realTextBox(fit, w, box) {
+  const t0 = fit.anchor === 'end' ? fit.x - w : fit.anchor === 'middle' ? fit.x - w / 2 : fit.x;
+  return { x0: t0, x1: t0 + w, y0: box.y0, y1: box.y1 };
+}
+function checkAttach(label, box, it) {
+  const lb = { box, leader: leaderOf(box, it) };
+  const w = box.x1 - box.x0 - 2 - 15; // 實際字寬比外框少 15（驗收官量到差 11～16）
+  const fit = attachLeader(lb, it, w, []);
+  const real = realTextBox(fit, w, box);
+  assert.ok(real.x0 >= box.x0 - 1e-9 && real.x1 <= box.x1 + 1e-9, `${label}：實際的字要在擺放外框裡`);
+  assert.ok(distToBox(fit.leader.x1, fit.leader.y1, real) <= 0.5, `${label}：引線起點離實際的字 ${distToBox(fit.leader.x1, fit.leader.y1, real).toFixed(1)}`);
+  assert.ok(Math.abs(Math.hypot(fit.leader.x2 - it.cx, fit.leader.y2 - it.cy) - it.r) < 1e-6, `${label}：引線終點要在泡泡邊緣`);
+  return fit;
+}
+const boxAt = (x0, baseline, w = 130) => ({ x0, x1: x0 + w, y0: baseline - 11.5, y1: baseline + 3.1 });
+
+test('名稱在泡泡左邊、隔 70～90、上下錯開 0～2 行：引線接到名稱（字靠右對齊）', () => {
+  const it = { cx: 500, cy: 200, r: 10 };
+  for (const gap of [70, 75, 80, 87, 90]) {
+    for (const lines of [0, 0.4, 1, 1.9, 2, -1, -2]) {
+      const box = boxAt(it.cx - it.r - gap - 130, it.cy + 4 + lines * 14);
+      const fit = checkAttach(`左 ${gap}、${lines} 行`, box, it);
+      assert.equal(fit.anchor, 'end');
+    }
+  }
+});
+
+test('名稱在泡泡右邊、正上方、正下方、四個斜角：引線都接到名稱', () => {
+  const it = { cx: 300, cy: 200, r: 12 };
+  checkAttach('右', boxAt(it.cx + it.r + 80, it.cy + 4 + 14), it);
+  checkAttach('正上方', boxAt(it.cx - 65, it.cy - it.r - 30), it);
+  checkAttach('正下方', boxAt(it.cx - 65, it.cy + it.r + 40), it);
+  checkAttach('正上方、泡泡靠外框右端', boxAt(it.cx - 125, it.cy - it.r - 30), it);
+  checkAttach('左上', boxAt(it.cx - it.r - 60 - 130, it.cy - 50), it);
+  checkAttach('左下', boxAt(it.cx - it.r - 60 - 130, it.cy + 70), it);
+  checkAttach('右上', boxAt(it.cx + it.r + 60, it.cy - 50), it);
+  checkAttach('右下', boxAt(it.cx + it.r + 60, it.cy + 70), it);
+});
+
+test('放好之後接引線：placeLabels 放在泡泡左邊遠處的名稱，用實際字寬接上引線', () => {
+  // 泡泡靠右邊框（右邊放不下），左邊整片是別的泡泡（名稱不能壓、引線可以穿過），只能往左邊更遠放
+  const items = [{ key: 'a', text: '測試癸… C-XY', cx: 630, cy: 200, r: 6, region: { x0: 350, x1: 644, y0: 150, y1: 260 } }];
+  const hard = [{ x0: 360, x1: 470, y0: 240, y1: 256 }]; // 一塊象限名稱
+  const soft = [...items.map(bubble), { x0: 470, x1: 622, y0: 152, y1: 258 }];
+  const res = placeLabels(items, { frame, width, hard, soft });
+  check(items, res);
+  assert.equal(res.placed.length, 1);
+  const [lb] = res.placed;
+  assert.ok(lb.leader && lb.box.x1 < 470, '放在左邊遠處、有引線');
+  const w = lb.box.x1 - lb.box.x0 - 2 - 15;
+  const fit = attachLeader(lb, items[0], w, hard);
+  assert.equal(fit.anchor, 'end');
+  const real = realTextBox(fit, w, lb.box);
+  assert.ok(distToBox(fit.leader.x1, fit.leader.y1, real) <= 2);
+  assert.equal(segmentHitsBox({ x: fit.leader.x1, y: fit.leader.y1 }, { x: fit.leader.x2, y: fit.leader.y2 }, hard[0]), false);
+});
+
+test('沒有引線的名稱（近處）照舊從外框左緣寫起、不畫引線', () => {
+  const box = boxAt(200, 100);
+  const fit = attachLeader({ box, leader: null }, { cx: 190, cy: 96, r: 6 }, 100, []);
+  assert.deepEqual([fit.anchor, fit.x, fit.leader], ['start', 201, null]);
 });
