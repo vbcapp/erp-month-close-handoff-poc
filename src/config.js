@@ -86,6 +86,19 @@ export const MONTHLY_CHART_MAX = 12;
 /** 虧損排行最多列幾筆 */
 export const LOSS_RANK_TOP = 10;
 
+// ---------------- 進階洞察（進階洞察補充規格 v2.8 第一節，預設，可改；只在本機畫面，不進交接包） ----------------
+
+/** 2 號同品項賣價差：最高價比最低價高幾成以上就標出（0.20＝20%） */
+export const PRICE_GAP_ALERT = 0.2;
+/** 2 號最多畫幾個品號 */
+export const PRICE_GAP_TOP = 10;
+/** 3b 越付越晚：看最近幾個有資料的到期月 */
+export const LATE_TREND_MONTHS = 3;
+/** 3b 越付越晚：最近那個月比最早那個月晚至少幾天才標出 */
+export const LATE_TREND_MIN_DAYS = 10;
+/** 1 號毛利拆解：下方「影響最大的」各列幾組 */
+export const INSIGHT_TOP_DRIVERS = 3;
+
 /** 未稅金額與「數量×單價」差距超過幾元就提醒（計算規格 4-13） */
 export const AMOUNT_MISMATCH_TOLERANCE = 1;
 

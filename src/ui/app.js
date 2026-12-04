@@ -17,6 +17,7 @@ import { openStore, DB_NAME, DB_VERSION } from '../store/db.js';
 import { saveUploadOrFallback, decisionData, replayDecision, STORE_MESSAGES } from '../store/persist.js';
 import { el, $, $$, fill, reduceMotion } from './dom.js';
 import { sparkline, monthlyCharts, dumbbell, monthShort } from './charts.js';
+import { insightList, insightErrors } from './insights.js';
 import { monthTitle, monthTitleWith, recordTitle, dayLabel, timeLabel, middleEllipsis, previewText, groupHistory, currentLabel, DECISION_PREVIEW_MAX } from './historyView.js';
 
 const session = createSession();
@@ -698,7 +699,10 @@ function renderReportBody() {
     // 逾期帳款與低於成本明細各佔整列寬：低於成本的表有 8 欄，半寬放不下（桌面也要完整顯示，不用左右滑）
     block('逾期帳款', `到基準日仍未收款，且到期日早於 ${r.closingDate}`, r.overdue.length ? [overdueKey(), overdueCols(), overdueList, el('p', { class: 'block-total' }, '合計 ', money(r.overdueTotal), ' 元')] : empty('到基準日沒有逾期帳款。')),
     block('低於成本明細', r.belowCost.length ? '上面依虧多少排名，長條越長虧越多；下面是依訂單分組的明細。虧損＝數量 × 單位成本 − 未稅金額。' : '單價（或回推單價）低於單位成本的明細，依訂單分組',
-      r.belowCost.length ? [lossRank, el('div', { class: 'orders' }, belowBlocks)] : empty('期間內沒有低於成本的明細。')));
+      r.belowCost.length ? [lossRank, el('div', { class: 'orders' }, belowBlocks)] : empty('期間內沒有低於成本的明細。')),
+    // 進階洞察（v2.8）：5 張預設收起、點開才計算；只在本機畫面，不進交接包
+    block('進階洞察', '這 5 張圖只在這台電腦顯示，不會放進 AI 交接包。點標題列才會打開。',
+      insightList({ s, r, codes, cust, table, fold, money, custLabel, empty, onError: renderTech }), { class: 'block enter block--insights' }));
 }
 
 // ============================================================
@@ -1395,6 +1399,7 @@ function renderTech() {
     ['localStorage 已有資料', localStorageEntries() ? `${localStorageEntries()} 筆（本網站不寫 localStorage，可能來自瀏覽器擴充功能）` : '0 筆', localStorageEntries() ? 'warn' : 'ok'],
     ['統編檢查碼不符', s && !s.failed ? `${s.clean.stats.checksumFail} 家（只計數，不影響計算）` : '—'],
     ['未預期錯誤', m ? `${fmtInt(m.unexpected)} 次` : '—', m?.unexpected ? 'bad' : null],
+    ['進階洞察算不出來', insightErrors().length ? insightErrors().join('；') : '0 次', insightErrors().length ? 'bad' : 'ok', insightErrors().length ? 'wide' : null],
     ['代號數', s && !s.failed ? `${s.codes.size} 個${rec?.persisted ? `（第 ${rec.setNo} 組，存在這筆紀錄的代號快照）` : '（只在這個分頁的記憶體）'}` : '—'],
     ['自我檢查比對', s?.check ? `${CHECK_GROUPS.map((g) => `${g.label} ${s.check.counts[g.id]}`).join('、')}、${PRICE_GROUP.label} ${s.check.counts.price} 個值` : '尚未產生交接包'],
     ['版本', APP_VERSION],

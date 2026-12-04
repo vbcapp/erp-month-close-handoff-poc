@@ -621,6 +621,121 @@ html.drawer-open { overflow: hidden; }
   .reveal { opacity: 1; }
 }
 
+/* ---------- v2.8 進階洞察（預設收起，點開才畫） ---------- */
+.ins-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.ins-item { border-bottom: 1px solid var(--line); }
+.ins-h { margin: 0; font-size: inherit; font-weight: inherit; }
+.ins-toggle { display: grid; grid-template-columns: 28px minmax(0, 1fr) 18px; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 6px; border: 0; background: none; font: inherit; font-size: 14.5px; color: var(--ink); text-align: left; cursor: pointer; }
+.ins-toggle:hover { background: var(--row-hover); }
+.ins-toggle:focus-visible { outline-offset: -2px; }
+.ins-no { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 6px; font-family: var(--font-num); font-size: 12px; color: var(--ink-3); }
+.ins-toggle[aria-expanded="true"] .ins-no { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-ink); }
+.ins-title { overflow-wrap: anywhere; }
+.ins-chev { width: 8px; height: 8px; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(45deg); justify-self: center; margin-top: -4px; transition: transform .2s var(--ease); }
+.ins-toggle[aria-expanded="true"] .ins-chev { transform: rotate(-135deg); margin-top: 4px; }
+.ins-panel { padding: 4px 6px 18px 46px; }
+.ins-body { display: flex; flex-direction: column; gap: 8px; }
+.ins-how, .ins-todo, .ins-note, .ins-unit { margin: 0; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+.ins-unit { font-size: 12px; color: var(--ink-3); }
+.ins-how strong, .ins-todo strong { color: var(--ink); font-weight: 600; }
+.ins-todo { padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft); color: var(--ink); }
+.ins-note.is-none { padding: 10px 12px; border: 1px dashed var(--line); border-radius: 6px; color: var(--ink-2); }
+.ins-sub-h { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.ins-sub-h.is-main { font-size: 14px; color: var(--ink); margin-top: 10px; }
+.ins-drivers { margin: 2px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.7; color: var(--ink-2); }
+.ins-drivers-wrap { display: flex; flex-direction: column; gap: 2px; }
+.cell-sub { display: block; font-size: 11.5px; color: var(--ink-3); }
+.tbl tr.is-flagged td { background: var(--bad-soft); }
+.lg-sq { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.lg-sq--start { background: var(--c-muted); }
+.lg-sq--end { background: var(--c-base); }
+.lg-sq--down { background: var(--c-bad); }
+.lg-sq--up { background: var(--c-age1); }
+.lg-dot--age1 { background: var(--c-age1); }
+.lg-dot--ink { background: var(--ink-2); }
+.lg-dot--hollow { border: 1.5px solid var(--ink-2); background: var(--surface); }
+.lg-dot--age1-hollow { border: 1.5px solid var(--c-age1); background: var(--surface); }
+/* 1 號瀑布圖 */
+.wf-start { fill: var(--c-muted); }
+.wf-end { fill: var(--c-base); }
+.wf-down { fill: var(--c-bad); }
+.wf-up { fill: var(--c-age1); }
+.wf-link { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart .wf-val { font-size: 12px; fill: var(--ink-2); }
+.chart .wf-val.is-strong { fill: var(--ink); font-weight: 600; }
+.chart .wf-val.is-down { fill: var(--c-bad); font-weight: 600; }
+.chart .wf-val.is-up { fill: var(--c-age1); font-weight: 600; }
+.chart .wf-name { font-family: var(--font-ui); font-size: 12.5px; fill: var(--ink); }
+.chart .wf-sub { font-family: var(--font-ui); font-size: 10.5px; fill: var(--ink-3); }
+/* 2 號同品項賣價差 */
+.ps-head, .ps-row { display: grid; grid-template-columns: minmax(0, 200px) minmax(140px, 1fr) 250px; gap: 14px; }
+.ps-head { padding: 0 4px; border-bottom: 1px solid var(--line); }
+.ps-head .ps-plot { height: 22px; }
+.ps-axis { display: block; overflow: visible; }
+.ps-row { position: relative; min-height: 46px; padding: 0 4px; border-bottom: 1px solid var(--line-2); }
+.ps-row:hover { background: var(--row-hover); }
+.ps-row:focus-visible { outline-offset: -2px; }
+.ps-name { align-self: center; min-width: 0; padding: 8px 0; font-size: 13.5px; overflow-wrap: anywhere; }
+.ps-plot { position: relative; min-height: 22px; }
+.ps-track { position: absolute; inset: 0; display: block; overflow: visible; }
+.ps-grid { stroke: var(--line-2); stroke-width: 1; }
+.ps-dot { fill: var(--c-age1); stroke: var(--surface); stroke-width: 1.5; }
+.ps-dot.is-low { fill: var(--c-bad); }
+.ps-txt { align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-size: 12.5px; color: var(--ink-2); text-align: right; }
+.ps-low { font-size: 12px; color: var(--c-bad); }
+.ps-tip { position: absolute; z-index: 6; left: 30%; top: calc(100% - 4px); display: none; flex-direction: column; gap: 3px; padding: 8px 11px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, .18); pointer-events: none; max-width: 60%; }
+.ps-row:hover .ps-tip, .ps-row:focus-visible .ps-tip { display: flex; }
+/* 3 號越付越晚 */
+.late { display: flex; flex-direction: column; }
+.late-row { display: grid; grid-template-columns: minmax(0, 240px) 140px minmax(0, 1fr); align-items: center; gap: 14px; min-height: 46px; padding: 4px; border-bottom: 1px solid var(--line-2); }
+.late-row.is-company { background: var(--bg); border-radius: 6px 6px 0 0; }
+.late-row.is-company .late-name { font-size: 13px; color: var(--ink-2); }
+.late-txt { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; color: var(--ink-2); }
+.late-txt .tone-bad { font-weight: 600; }
+.late-zero { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 2; }
+.late-dot { fill: var(--ink-2); }
+.late-dot.is-hollow { fill: var(--surface); stroke: var(--ink-2); stroke-width: 1.5; }
+.late-dot.is-last { fill: var(--c-bad); }
+.late-dot.is-last.is-hollow { fill: var(--surface); stroke: var(--c-bad); }
+.late-spark .spark-line { stroke: var(--ink-2); }
+/* 4 號四象限 */
+.qd { position: relative; width: 100%; aspect-ratio: 720 / 380; }
+.qd .chart-quad { position: absolute; inset: 0; width: 100%; height: 100%; }
+.qd-frame { fill: none; stroke: var(--line); }
+.qd-grid { stroke: var(--line-2); stroke-width: 1; }
+.qd-split { stroke: var(--ink-3); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.chart .qd-split-label { font-family: var(--font-ui); font-size: 11px; fill: var(--ink-3); }
+.chart .qd-corner { font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; fill: var(--ink-2); }
+.chart .qd-corner.is-bad { fill: var(--c-bad); }
+.qd-pts { position: absolute; inset: 0; pointer-events: none; }
+.qd-pt { position: absolute; left: var(--x); top: var(--y); width: calc(var(--r) * 2); height: calc(var(--r) * 2); margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1); padding: 0; border: 1.5px solid var(--c-age1); border-radius: 50%; background: var(--surface); cursor: pointer; pointer-events: auto; }
+.qd-pt.has-od { border-color: var(--c-warn-ink); background: color-mix(in srgb, var(--c-warn) 70%, transparent); }
+.qd-pt:hover, .qd-pt:focus-visible { z-index: 5; box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--ink-2); outline: none; }
+.qd-clip { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); font-size: 11px; color: var(--c-bad); white-space: nowrap; }
+.qd-tip { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); display: none; padding: 6px 10px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; }
+.qd-pt:hover .qd-tip, .qd-pt:focus-visible .qd-tip { display: block; }
+.qd-pt.tip-left .qd-tip { left: auto; right: 50%; transform: translateX(14px); }
+.qd-pt.tip-right .qd-tip { left: 50%; transform: translateX(-14px); }
+.qd-todo { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.7; color: var(--ink-2); }
+/* 5 號業務員 */
+.rep-head, .rep-row { display: grid; grid-template-columns: minmax(0, 210px) repeat(3, minmax(0, 1fr)); gap: 18px; }
+.rep-head { padding: 0 4px 6px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
+.rep-row { padding: 10px 4px; border-bottom: 1px solid var(--line-2); align-items: center; }
+.rep-who { display: flex; flex-direction: column; min-width: 0; }
+.rep-name { font-weight: 600; overflow-wrap: anywhere; }
+.rep-name.is-muted { color: var(--ink-3); font-weight: 500; }
+.rep-meta { font-size: 12px; color: var(--ink-3); }
+.rep-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rep-bar { position: relative; height: 10px; background: var(--line-2); border-radius: 3px; }
+.rep-fill { position: absolute; left: 0; top: 0; bottom: 0; width: var(--s); border-radius: 3px; background: var(--c-age1); }
+.rep-fill.is-low { background: var(--c-bad); }
+.rep-fill.is-ink { background: var(--ink-2); }
+.rep-fill.is-warn { background: var(--c-warn); }
+.rep-line { position: absolute; left: var(--s); top: -3px; bottom: -3px; border-left: 1.5px dashed var(--c-bad); }
+.rep-val { display: flex; flex-wrap: wrap; gap: 0 10px; font-family: var(--font-num); font-size: 13px; color: var(--ink); }
+.rep-chg { font-size: 12px; color: var(--ink-3); font-family: var(--font-ui); }
+.rep-chg.tone-bad { color: var(--c-bad); }
+
 /* ---------- v2.7 圖的手機退路（本輪不驗收） ---------- */
 @media (max-width: 767px) {
   .kpi { container-type: inline-size; }
@@ -639,6 +754,18 @@ html.drawer-open { overflow: hidden; }
 }
 @media (max-width: 767px) {
   @container (max-width: 239px) { .kpi-trend { display: none; } }
+  /* v2.8 進階洞察（第八節，本輪不驗收） */
+  .ins-toggle { min-height: 44px; }
+  .ins-panel { padding-left: 6px; }
+  .ps-head { display: none; }
+  .ps-row, .late-row, .rep-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .ps-plot { min-height: 26px; }
+  .ps-txt { align-items: flex-start; text-align: left; }
+  .rep-head { display: none; }
+  .chart .wf-sub, .chart .qd-split-label { display: none; }
+}
+@media (max-width: 479px) {
+  .ins-body:has(> .qd) > .chart-legend, .qd { display: none; } /* 4 號寬度 < 480px：不畫圖，數字表格直接展開 */
 }
 
 /* ---------- 窄畫面 ---------- */
