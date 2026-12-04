@@ -254,7 +254,8 @@ export function heatBlock(ctx) {
         if (x.state === 'none') say = `${who}，${mo}：無交易。`;
         else if (x.state === 'na') say = `${who}，${mo}：毛利率不適用（收入為 0）。`;
         else if (hv.level === 'na') say = `${who}，${mo}：毛利率 ${fmtPct(x.margin)}，收入為負，僅供參考，不和起點比；${prevTxt}。`;
-        else if (hv.isStart) say = `${who}，${mo}：毛利率 ${fmtPct(x.margin)}；這是比較的起點。`;
+        // 規格官裁定（07cf56e0）：起點格的上個月可以比較時，接著寫比上月；不能比時維持原句
+        else if (hv.isStart) say = `${who}，${mo}：毛利率 ${fmtPct(x.margin)}；這是比較的起點${x.change != null ? `；${prevTxt}` : ''}。`;
         else {
           const v = roundHalfAway(hv.diff, 1);
           const vs = v === 0 ? `和起點 ${startMo}持平` : `比起點 ${startMo}${v > 0 ? '高' : '低'} ${Math.abs(v).toFixed(1)} 點`;
