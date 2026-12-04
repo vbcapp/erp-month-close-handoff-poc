@@ -555,8 +555,10 @@ function renderReportBody() {
     ? `每月收入，基準月 ${baseMo} ${fmtMoney(base.revenue)} 元，${revPhrase}${top ? `，期間最高 ${monthShort(top.month)} ${fmtMoney(top.revenue)} 元` : ''}。`
     : `每月收入，基準月 ${baseMo}無交易${top ? `，期間最高 ${monthShort(top.month)} ${fmtMoney(top.revenue)} 元` : ''}。`;
   // 下圖的虛線＝期間平均毛利率，和毛利率卡「期間平均」是同一個值（ov.totalMargin），不另算（本人指示：10% 偏低門檻改成平均線）
+  // 第十六輪 b：期間合計收入＝0（卡片不適用）不畫虛線；收入為負照畫，標「（僅供參考）」
   const avgMargin = ov.totalMargin;
-  const marLabel = `每月毛利率，基準月 ${baseMo} ${!base.rows ? '無交易' : base.margin == null ? '不適用' : `${fmtPct(base.margin)}${base.negative ? '（收入為負，僅供參考）' : ''}`}，${avgMargin == null ? '期間平均毛利率不適用' : `期間平均 ${fmtPct(avgMargin)}`}。`;
+  const avgNegative = avgMargin != null && ov.totalRevenue < 0;
+  const marLabel = `每月毛利率，基準月 ${baseMo} ${!base.rows ? '無交易' : base.margin == null ? '不適用' : `${fmtPct(base.margin)}${base.negative ? '（收入為負，僅供參考）' : ''}`}，${avgMargin == null ? '期間合計收入不是正數，沒有平均線' : `期間平均 ${fmtPct(avgMargin)}${avgNegative ? '（僅供參考）' : ''}`}。`;
   const a0 = r.marginAlerts[0];
   const alertSummary = !a0 ? '' : a0.ruleA
     ? `毛利異常客戶 ${r.marginAlerts.length} 家。掉最多的是 ${codes.get(a0.key)} ${cust(a0.key).displayName}，從 ${fmtPct(a0.compMargin)} 掉到 ${fmtPct(a0.baseMargin)}，少 ${fmtPoints(Math.abs(a0.change)).replace('+', '')} 點。`
@@ -658,10 +660,12 @@ function renderReportBody() {
         el('p', { class: 'chart-note chart-note--lead' }, '只有 1 個月的資料，沒有逐月變化可以畫，數字請看下表。'),
         fold('tbl-company', '收入＝Σ未稅金額；成本＝Σ數量×單位成本',
           table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot }), true)])
-      : block('全公司逐月概況', `上圖是每月收入（萬元），深色是基準月；下圖是每月毛利率，虛線是期間平均毛利率。點＝百分點。`, [
-        monthlyCharts(chartRows.rows, { baseMonth: r.baseMonth, describedBy: 'tbl-company', revenueLabel: revLabel, marginLabel: marLabel, avgMargin }),
-        chartRows.clipped ? el('p', { class: 'chart-note' }, `只畫最近 ${chartRows.rows.length} 個月，完整數字請看表格。`) : null,
-        fold('tbl-company', '收入＝Σ未稅金額；成本＝Σ數量×單位成本。圖上的虛線＝最下面「期間合計」那一列的毛利率。',
+      : block('全公司逐月概況', `上圖是每月收入（萬元），深色是基準月；下圖是每月毛利率${avgMargin == null ? '' : '，虛線是期間平均毛利率'}。點＝百分點。`, [
+        monthlyCharts(chartRows.rows, { baseMonth: r.baseMonth, describedBy: 'tbl-company', revenueLabel: revLabel, marginLabel: marLabel, avgMargin, avgNegative }),
+        avgMargin == null ? el('p', { class: 'chart-note' }, '期間合計收入不是正數，沒有平均線。') : null,
+        // 第十六輪 a：13 個月以上只畫最近 12 個月，但虛線是全部月份的平均
+        chartRows.clipped ? el('p', { class: 'chart-note' }, `只畫最近 ${chartRows.rows.length} 個月，完整數字請看表格。${avgMargin == null ? '' : '虛線是全部月份的平均。'}`) : null,
+        fold('tbl-company', `收入＝Σ未稅金額；成本＝Σ數量×單位成本。${avgMargin == null ? '' : '圖上的虛線＝最下面「期間合計」那一列的毛利率。'}`,
           table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot }), narrow)]),
     block('毛利異常客戶', r.marginAlerts.length
       ? `灰點是 ${cmp.compLabel}合併的毛利率，右點是 ${baseMo}。右點紅色＝低於 ${low}%；橘色＝比前期掉 ${MARGIN_ALERT.dropPoints} 點以上。`

@@ -45,7 +45,7 @@ const pctText = (ratio) => fmtPct(ratio) ?? '';
 // ------------------------------------------------------------
 /**
  * @param {any[]} rows companyMonthly（最多 MONTHLY_CHART_MAX 個月）
- * @param {{ baseMonth: string, describedBy: string, revenueLabel: string, marginLabel: string }} o
+ * @param {{ baseMonth: string, describedBy: string, revenueLabel: string, marginLabel: string, avgMargin: number|null, avgNegative?: boolean }} o
  */
 export function monthlyCharts(rows, o) {
   const W = 720;
@@ -119,7 +119,18 @@ export function monthlyCharts(rows, o) {
       svg('line', { class: 'avg-line', x1: L - 6, x2: W - R + 6, y1: y(avg), y2: y(avg) }),
       svg('text', { class: 'avg-label', x: W - R + 10, y: y(avg) + 4 }, `期間平均 ${pctText(o.avgMargin)}`),
     );
+    // 第十六輪 b：期間合計收入為負時照畫，標籤第二行加「（僅供參考）」（右側只有 92px，放不下一行）
+    if (o.avgNegative) bot.append(svg('text', { class: 'avg-label', x: W - R + 10, y: y(avg) + 18 }, '（僅供參考）'));
   }
+  // 第十六輪 d：點上方的數字標籤（11px 字，基線在點上方 9px）和平均虛線太近時往上避開；上面沒空間就改放點下方
+  const valY = (v) => {
+    const yv = y(v) - 9;
+    if (avg == null) return yv;
+    const ya = y(avg);
+    if (ya < yv - 15 || ya > yv + 6) return yv; // 字（含上下留白）約佔 yv−12～yv+3，上下再各留 3px
+    const up = ya - 6;
+    return up >= 11 ? up : y(v) + 17;
+  };
   let seg = [];
   const flush = () => { if (seg.length > 1) bot.append(svg('polyline', { class: 'mline', points: seg.map((p) => p.join(',')).join(' ') })); seg = []; };
   pts.forEach((v, i) => { if (v == null) flush(); else seg.push([cx(i), y(v)]); });
@@ -131,7 +142,7 @@ export function monthlyCharts(rows, o) {
     if (v != null) {
       bot.append(
         svg('circle', { class: `mdot${isBase ? ' is-base' : ''}`, cx: x, cy: y(v), r: isBase ? 5 : 3.5 }),
-        svg('text', { class: `mval${isBase ? ' is-base' : ''}`, x, y: y(v) - 9, 'text-anchor': 'middle' }, pctText(m.margin)),
+        svg('text', { class: `mval${isBase ? ' is-base' : ''}`, x, y: r2(valY(v)), 'text-anchor': 'middle' }, pctText(m.margin)),
       );
     }
     // 月份軸只在下圖出一次；跨年時一月和第一個月加年份
