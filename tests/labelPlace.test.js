@@ -2,7 +2,7 @@
 // 名稱之間不互疊、留在泡泡所在的同一區、錯開超過 3 行一定有引線、引線不穿過其他名稱、放不下就不標。名稱全部是自製的虛構名稱。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { placeLabels, overlaps, segmentHitsBox, NEAR_LINES } from '../src/ui/labelPlace.js';
+import { placeLabels, overlaps, segmentHitsBox, leaderOf, NEAR_LINES, FAR_STEP, MIN_GAP, LABEL_H } from '../src/ui/labelPlace.js';
 
 const frame = { x0: 60, x1: 644, y0: 30, y1: 352 };
 const width = (s) => Array.from(s).length * 11.5;
@@ -23,6 +23,33 @@ function check(items, res) {
     if (l.leader) for (const o of ls) if (o !== l) assert.equal(segmentHitsBox({ x: l.leader.x1, y: l.leader.y1 }, { x: l.leader.x2, y: l.leader.y2 }, o.box), false, `${l.key} 的引線穿過 ${o.key}`);
   }
   assert.equal(ls.length + res.skipped.length, items.length);
+}
+
+/**
+ * 「同一區有空位時一定要標」：沒標的那一家，逐格（左右每隔 2×FAR_STEP、上下每隔 2）找它那一區裡還有沒有合格的空位——
+ * 不出框、不跨線、不壓任何名稱／一定要避開的字／泡泡、不蓋在引線上、離自己的泡泡至少 MIN_GAP、引線不穿過名稱和一定要避開的字。
+ * 找到就是漏標。（逐格的點都在擺放時會試的格子上，所以不會誤判。）
+ */
+function assertNoMissedSpot(items, res, { hard = [], soft = [], frame: fr = frame }) {
+  const leaders = res.placed.filter((l) => l.leader).map((l) => [{ x: l.leader.x1, y: l.leader.y1 }, { x: l.leader.x2, y: l.leader.y2 }]);
+  for (const key of res.skipped) {
+    const it = items.find((x) => x.key === key);
+    const g = it.region ?? fr;
+    const reg = { x0: Math.max(fr.x0, g.x0 + 2), x1: Math.min(fr.x1, g.x1 - 2), y0: Math.max(fr.y0, g.y0 + 2), y1: Math.min(fr.y1, g.y1 - 2) };
+    const w = width(it.text) + 2;
+    for (let y0 = reg.y0; y0 + LABEL_H <= reg.y1; y0 += 2) {
+      for (let x0 = reg.x0; x0 + w <= reg.x1; x0 += FAR_STEP * 2) {
+        const b = { x0, x1: x0 + w, y0, y1: y0 + LABEL_H };
+        const nx = Math.min(Math.max(it.cx, b.x0), b.x1); const ny = Math.min(Math.max(it.cy, b.y0), b.y1);
+        if (Math.hypot(nx - it.cx, ny - it.cy) - it.r < MIN_GAP) continue;
+        if (res.placed.some((l) => overlaps(b, l.box)) || hard.some((h) => overlaps(b, h)) || soft.some((s) => overlaps(b, s))) continue;
+        if (leaders.some(([p, q]) => segmentHitsBox(p, q, b))) continue;
+        const l = leaderOf(b, it); const p = { x: l.x1, y: l.y1 }; const q = { x: l.x2, y: l.y2 };
+        if (res.placed.some((o) => segmentHitsBox(p, q, o.box)) || hard.some((h) => segmentHitsBox(p, q, h))) continue;
+        assert.fail(`${key} 沒標，但同一區 (${x0}, ${y0}) 有空位`);
+      }
+    }
+  }
 }
 
 test('兩個泡泡上下只差 3px（第十七輪的狀況）：照規格放在近處、不互疊、不畫引線', () => {
@@ -46,6 +73,7 @@ test('同一區擠了 14 個泡泡：名稱都留在同一區、互不重疊；�
   check(items, res);
   res.placed.forEach((l) => hard.forEach((h) => assert.equal(overlaps(l.box, h), false)));
   assert.ok(res.skipped.length > 0, '這一區只有 92 高，14 個名稱放不下');
+  assertNoMissedSpot(items, res, { hard, soft: items.map(bubble) });
 });
 
 test('近處 1～3 行都被擋住：放到同一區的遠處、錯開超過 3 行、畫引線，引線不穿過象限名稱', () => {
@@ -88,6 +116,64 @@ test('隨機 200 組：名稱不互疊、留在同一區、超過 3 行有引線
       const cx = 70 + rnd() * 560; const cy = 40 + rnd() * 300 * (t % 2 ? 0.3 : 1);
       return { key: `p${i}`, text: `${'測試戊虛構公司'.slice(0, 2 + Math.floor(rnd() * 5))}… C-${i}`, cx, cy, r: 4 + rnd() * 14, region: regionOf(cx, cy) };
     });
-    check(items, placeLabels(items, { frame, width, soft: items.map(bubble) }));
+    const soft = items.map(bubble);
+    const res = placeLabels(items, { frame, width, soft });
+    check(items, res);
+    assertNoMissedSpot(items, res, { soft });
   }
+});
+
+test('同一區只有一顆泡泡、緊貼 5 點線（上方），左右近處都跨線或出框：要標出來（放在正上方之類的空位、畫引線）', () => {
+  // 一區只有 140 寬（中位數線在 x＝200），泡泡在正中間、緊貼 5 點線上方；名稱約 128 寬，左右兩邊都放不下，往下會跨 5 點線
+  const reg = { x0: 60, x1: 200, y0: 30, y1: 150 };
+  const items = [{ key: 'a', text: '測試己五金… C-AB', cx: 130, cy: 146, r: 8, region: reg }];
+  const soft = items.map(bubble);
+  const res = placeLabels(items, { frame, width, soft });
+  check(items, res);
+  assert.equal(res.placed.length, 1, '同一區有空位，一定要標');
+  const [l] = res.placed;
+  assert.ok(l.leader, '不在近處要有引線');
+  assert.ok(l.box.y1 <= 148 && l.box.x0 >= 62 && l.box.x1 <= 198, '名稱留在同一區');
+  assert.ok(l.box.y1 <= 146 - 8, '放在泡泡上面（下面是 5 點線）');
+});
+
+test('同一區只有一顆泡泡、緊貼 5 點線（下方）和中位數線：要標出來（放在正下方之類的空位）', () => {
+  // 「重點維護」：中位數線 x＝470、5 點線 y＝150；泡泡貼著 5 點線下方、靠右邊框，右邊出框、左邊跨中位數線、往上跨 5 點線
+  const reg = { x0: 470, x1: 644, y0: 150, y1: 260 };
+  const items = [{ key: 'a', text: '測試庚機械股份… C-CD', cx: 600, cy: 154, r: 8, region: reg }];
+  const soft = items.map(bubble);
+  const res = placeLabels(items, { frame, width, soft });
+  check(items, res);
+  assert.equal(res.placed.length, 1, '同一區有空位，一定要標');
+  const [l] = res.placed;
+  assert.ok(l.box.y0 >= 154 + 8 + MIN_GAP - 1e-9, '放在泡泡正下方');
+  assert.ok(l.box.y0 - (154 + 8) <= 3, '離泡泡很近（正下方 1～3）');
+  assert.ok(l.box.x0 <= 600 && l.box.x1 >= 600, '和泡泡左右重疊（正下方，不是左右兩邊）');
+  assertNoMissedSpot(items, res, { soft });
+});
+
+test('「優先處理」唯一一顆、貼著中位數線和 5 點線，上面還有象限名稱：泡泡正上方只差 1～2 的空位也要用上', () => {
+  // 照 1024 寬實測的虛構檔重現：優先處理那一區 x 504.7～646、y 28～89.6；泡泡半徑約 13.9，往下跨 5 點線；
+  // 左邊是中位數線、右邊放不下，上面右側是「優先處理 · 1 家」
+  const reg = { x0: 504.7, x1: 646, y0: 28, y1: 89.63 };
+  const items = [{ key: 'a', text: '測試甲… C-43WU', cx: 513, cy: 78, r: 13.9, region: reg }];
+  const hard = [{ x0: 557, x1: 640, y0: 31, y1: 48 }];
+  const soft = items.map(bubble);
+  const res = placeLabels(items, { frame, width, hard, soft });
+  check(items, res);
+  assert.equal(res.placed.length, 1, '同一區有空位，一定要標');
+  assert.ok(res.placed[0].box.y1 <= 78 - 13.9, '在泡泡上面');
+  assertNoMissedSpot(items, res, { hard, soft });
+});
+
+test('先放的先搶位置：呼叫端把「優先處理」排在最前面，它就一定標得出來', () => {
+  // 兩顆泡泡搶同一塊空位，排在前面的那顆拿到
+  const reg = { x0: 60, x1: 200, y0: 30, y1: 150 };
+  const a = { key: 'pri', text: '測試辛電機… C-EF', cx: 130, cy: 80, r: 6, region: reg };
+  const b = { key: 'oth', text: '測試壬貿易… C-GH', cx: 131, cy: 82, r: 6, region: reg };
+  const soft = [a, b].map(bubble);
+  const res1 = placeLabels([a, b], { frame, width, soft });
+  assert.ok(res1.placed.some((l) => l.key === 'pri'));
+  check([a, b], res1);
+  assertNoMissedSpot([a, b], res1, { soft });
 });

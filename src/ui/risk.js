@@ -172,35 +172,65 @@ export function riskBlock(ctx) {
     svg('text', { class: 'rk-zero-note', x: L + 6, y: y0 + 14, ...hide }, '0 以下＝毛利率比前期好'),
   );
 
-  // 標名稱：「優先處理」全部＋影響金額前 RISK_LABEL_TOP 名；右邊放不下或重疊就往下錯開一行（最多 3 次），還是不行改放左邊
+  // 標名稱：「優先處理」全部＋影響金額前 RISK_LABEL_TOP 名
   const labelled = new Set([...pri.map((p) => p.key), ...[...q.plotted].filter((p) => p.drop > 0).sort((a, b) => b.impact - a.impact).slice(0, RISK_LABEL_TOP).map((p) => p.key)]);
-  // 名稱標籤：留在泡泡所在的同一區（不跨中位數線、5 點線、0 線）；一定要避開其他名稱、四個角落的象限名稱、0 線下的灰字；盡量避開泡泡。
-  // 擺法見 labelPlace.js：近處不畫引線，放更遠時畫引線，同一區放不下就不標（名稱絕不互疊）
-  const corner = (text, x, y, end) => { const w = labelW(text) * (12.5 / 11); return { x0: end ? x - w : x, x1: end ? x : x + w, y0: y - 13, y1: y + 4 }; };
-  const { placed: labels, skipped: unlabeled } = placeLabels(
-    [...q.plotted].filter((x) => labelled.has(x.key)).sort((a, b) => b.impact - a.impact)
-      .map((p) => ({
-        key: p.key, text: `${short6(nameOf(p.key))} ${codeOf(p.key)}`.trim(), cx: xs(p.revenue), cy: ys(p.drop), r: radius(p),
-        // 同一區：左右以中位數線分、上下以 5 點線分，5 點線以下再以 0 線分（判斷和象限歸屬同一套：剛好在線上算右邊／上面）
-        region: {
-          x0: p.revenue >= q.medianRevenue ? medX : L, x1: p.revenue >= q.medianRevenue ? L + PW : medX,
-          y0: p.up ? T : p.drop >= 0 ? yD : y0, y1: p.up ? yD : p.drop >= 0 ? y0 : T + PH,
-        },
-      })),
+  // 名稱標籤：留在泡泡所在的同一區（不跨中位數線、5 點線、0 線）；一定要避開其他名稱、四個角落的象限名稱、0 線下的灰字；不壓泡泡。
+  // 擺法見 labelPlace.js：近處不畫引線；近處放不下就在同一區內找離泡泡最近的空位、畫引線；同一區放不下就不標（名稱絕不互疊）
+  // 角落象限名稱（12.5px）的字框：getBBox 實測基線上方 12.8、下方 3.45
+  const corner = (text, x, y, end) => { const w = labelW(text) * (12.5 / 11); return { x0: end ? x - w : x, x1: end ? x : x + w, y0: y - 13, y1: y + 3.5 }; };
+  // 泡泡是 HTML 按鈕，半徑固定是螢幕 px（規格 P7：最大 18px）；名稱和引線畫在 SVG 裡、跟著圖縮放。
+  // 所以擺名稱時把泡泡半徑換成圖的座標：k＝720 ÷ 圖實際寬度（px）。圖寬一變就重擺一次，引線才會剛好接到泡泡邊緣。
+  const toLabel = [...q.plotted].filter((x) => labelled.has(x.key))
+    // 先放「優先處理」的名稱，再依影響金額由大到小（第十七輪補測二：避免優先處理被別人佔位）
+    .sort((a, b) => (b.quadrant === 'priority') - (a.quadrant === 'priority') || b.impact - a.impact);
+  const hardBoxes = [
+    corner(`${Q.priority.name} · ${c.priority} 家`, L + PW - 6, T + 16, true), corner(`${Q.watch.name} · ${c.watch} 家`, L + 6, T + 16, false),
+    corner(`${Q.maintain.name} · ${c.maintain} 家`, L + PW - 6, T + PH - 8, true), corner(`${Q.monitor.name} · ${c.monitor} 家`, L + 6, T + PH - 8, false),
+    { x0: L + 6, x1: L + 6 + labelW('0 以下＝毛利率比前期好'), y0: y0 + 3, y1: y0 + 18 },
+  ];
+  const layout = (k) => placeLabels(
+    toLabel.map((p) => ({
+      key: p.key, text: `${short6(nameOf(p.key))} ${codeOf(p.key)}`.trim(), cx: xs(p.revenue), cy: ys(p.drop), r: radius(p) * k,
+      // 同一區：左右以中位數線分、上下以 5 點線分，5 點線以下再以 0 線分（判斷和象限歸屬同一套：剛好在線上算右邊／上面）
+      region: {
+        x0: p.revenue >= q.medianRevenue ? medX : L, x1: p.revenue >= q.medianRevenue ? L + PW : medX,
+        y0: p.up ? T : p.drop >= 0 ? yD : y0, y1: p.up ? yD : p.drop >= 0 ? y0 : T + PH,
+      },
+    })),
     {
-      hard: [
-        corner(`${Q.priority.name} · ${c.priority} 家`, L + PW - 6, T + 16, true), corner(`${Q.watch.name} · ${c.watch} 家`, L + 6, T + 16, false),
-        corner(`${Q.maintain.name} · ${c.maintain} 家`, L + PW - 6, T + PH - 8, true), corner(`${Q.monitor.name} · ${c.monitor} 家`, L + 6, T + PH - 8, false),
-        { x0: L + 6, x1: L + 6 + labelW('0 以下＝毛利率比前期好'), y0: y0 + 3, y1: y0 + 18 },
-      ],
-      soft: q.plotted.map((p) => { const rr = radius(p); const cx = xs(p.revenue); const cy = ys(p.drop); return { x0: cx - rr, x1: cx + rr, y0: cy - rr, y1: cy + rr }; }),
+      hard: hardBoxes,
+      soft: q.plotted.map((p) => { const rr = radius(p) * k; const cx = xs(p.revenue); const cy = ys(p.drop); return { x0: cx - rr, x1: cx + rr, y0: cy - rr, y1: cy + rr }; }),
       frame: { x0: L + 2, x1: L + PW - 2, y0: T + 2, y1: T + PH - 2 },
       width: labelW,
     });
-  for (const lb of labels) {
-    if (lb.leader) chart.append(svg('line', { class: 'rk-leader', x1: r2(lb.leader.x1), y1: r2(lb.leader.y1), x2: r2(lb.leader.x2), y2: r2(lb.leader.y2), 'data-key': lb.key, ...hide }));
+  const nameLayer = svg('g', { class: 'rk-names', ...hide });
+  chart.append(nameLayer);
+  const skipNote = el('p', { class: 'chart-note rk-note rk-skip-note', hidden: true });
+  let drawnK = null;
+  const drawNames = (k) => {
+    drawnK = k;
+    const { placed: labels, skipped: unlabeled } = layout(k);
+    nameLayer.replaceChildren();
+    for (const lb of labels) {
+      if (lb.leader) nameLayer.append(svg('line', { class: 'rk-leader', x1: r2(lb.leader.x1), y1: r2(lb.leader.y1), x2: r2(lb.leader.x2), y2: r2(lb.leader.y2), 'data-key': lb.key }));
+    }
+    for (const lb of labels) nameLayer.append(svg('text', { class: 'rk-name', x: r2(lb.x), y: r2(lb.y), 'data-key': lb.key, 'data-lines': String(lb.lines) }, lb.text));
+    skipNote.textContent = unlabeled.length ? `另有 ${unlabeled.length} 家名稱放不下，請看數字表格。` : '';
+    skipNote.hidden = !unlabeled.length;
+  };
+  drawNames(1); // 還沒放進畫面、量不到寬度時，先當圖寬剛好 720
+  if (typeof ResizeObserver !== 'undefined') {
+    let pending = false; // 拖拉視窗時一個畫面只重擺一次
+    new ResizeObserver(() => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => {
+        pending = false;
+        const w = chart.getBoundingClientRect().width;
+        if (w > 0 && Math.abs(W / w - drawnK) > 0.005) drawNames(W / w);
+      });
+    }).observe(chart);
   }
-  for (const lb of labels) chart.append(svg('text', { class: 'rk-name', x: r2(lb.x), y: r2(lb.y), 'data-key': lb.key, 'data-lines': String(lb.lines), ...hide }, lb.text));
 
   // 每一點是一個按鈕（滑鼠滑過、Tab 都看得到完整說明；按下捲到熱力圖該家那一列）；大的先畫、小的後畫
   const points = [...q.plotted].sort((a, b) => radius(b) - radius(a)).map((p) => {
@@ -232,7 +262,7 @@ export function riskBlock(ctx) {
       el('p', { class: 'chart-note' }, medianNote(q.plotted.length)),
       excludedLine ? el('p', { class: 'chart-note rk-note' }, excludedLine) : null,
       q.noneDropped ? el('p', { class: 'chart-note rk-note' }, '這個月沒有客戶的毛利率比前期低。') : null,
-      unlabeled.length ? el('p', { class: 'chart-note rk-note' }, `另有 ${unlabeled.length} 家名稱放不下，請看數字表格。`) : null,
+      skipNote,
       quadTable,
       foldNode,
     ],

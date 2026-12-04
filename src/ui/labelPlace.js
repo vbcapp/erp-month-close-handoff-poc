@@ -4,19 +4,23 @@
 // 純計算、不碰畫面，單元測試直接測（tests/labelPlace.test.js）。座標都是 SVG viewBox 的單位。
 // 規則：
 //   0. 標籤一律留在泡泡所在的同一區（item.region：不跨中位數線、5 點線、0 線），名稱之間絕不互疊。
-//   1. 近處（不畫引線）：右邊、往下 1～3 行 → 左邊、往下 1～3 行 → 右／左往上 1～3 行。
-//      先試不壓到別的泡泡，不行再允許壓到泡泡（名稱有白邊，看得清楚）。
-//   2. 近處都放不下：在同一區內往更遠找，離泡泡越近越先；從標籤畫一條細引線到泡泡邊緣，
-//      引線不穿過其他名稱（也不穿過象限名稱等一定要避開的字），新的名稱也不蓋在已畫的引線上。
-//   3. 同一區內還是放不下：不標（呼叫端在圖下寫「另有 N 家名稱放不下，請看數字表格。」）。
+//   1. 近處（不畫引線）：右邊、往下 0～3 行 → 左邊、往下 0～3 行 → 右／左往上 1～3 行，名稱不壓任何泡泡。
+//   2. 近處都放不下（第十七輪補測二的總控裁定）：把同一區內的所有位置（左右每隔 2、上下每隔 1）都列出來
+//      （上下左右、斜角、泡泡正上方／正下方置中都包括），取離泡泡最近、不壓任何泡泡的合格位置；
+//      從名稱畫一條細引線到泡泡邊緣，引線不穿過其他名稱（也不穿過象限名稱等一定要避開的字），
+//      新的名稱也不蓋在已畫的引線上。
+//   3. 還是沒有：近處允許壓到別的泡泡（名稱有白邊）。再不行就不標
+//      （呼叫端在圖下寫「另有 N 家名稱放不下，請看數字表格。」）。
 // ============================================================
 
 export const LABEL_LINE = 14;   // 錯開一行的高度
 export const NEAR_LINES = 3;    // 近處最多錯開幾行
-const ASC = 10; const DESC = 4; // 11px 字：基線上方 10、下方 4（字高約 11，上下各留一點），一行 14 剛好疊滿不互壓
+const ASC = 11.5; const DESC = 3.1; // 11px 字的字框（getBBox 實測：基線上方 11.3～11.4、下方 3.0～3.1，高 14.3～14.5），名稱外框照這個
+export const LABEL_H = ASC + DESC;
 const GAP = 4;                  // 標籤和泡泡之間的距離
 const PAD = 1;                  // 名稱外框左右各多留 1
-const FAR_DX = 24;              // 遠處：左右每次多移幾單位
+export const FAR_STEP = 2;            // 遠處：候選位置左右每隔幾單位一個（上下每隔 1）
+export const MIN_GAP = 1;             // 遠處：名稱框和自己的泡泡至少隔多少（驗收官找到的空位有只隔 1～3 的）
 
 /** 兩個外框是否重疊（相接不算） */
 export const overlaps = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
@@ -36,7 +40,7 @@ export function segmentHitsBox(p, q, b) {
 }
 
 /** 引線：從標籤外框上離泡泡中心最近的點，到泡泡邊緣 */
-function leaderOf(box, it) {
+export function leaderOf(box, it) {
   const ax = Math.min(Math.max(it.cx, box.x0), box.x1);
   const ay = Math.min(Math.max(it.cy, box.y0), box.y1);
   const d = Math.hypot(ax - it.cx, ay - it.cy) || 1;
@@ -68,43 +72,39 @@ export function placeLabels(items, { hard = [], soft = [], frame, width }) {
       && !leaders.some((l) => segmentHitsBox({ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }, b))
       && (!avoidSoft || !soft.some((s) => overlaps(b, s)));
 
-    // 1. 近處（規格順序）
+    // 1. 近處（規格順序；先不壓到任何泡泡）
     const near = [];
     for (const k of [0, 1, 2, 3]) near.push(box('r', k));
     for (const k of [0, 1, 2, 3]) near.push(box('l', k));
     for (const k of [-1, -2, -3]) near.push(box('r', k), box('l', k));
-    let hit = null;
-    for (const avoidSoft of [true, false]) { hit = near.find((b) => free(b, avoidSoft)) || null; if (hit) break; }
-
-    // 2. 遠處（同一區內、離泡泡越近越先、要畫引線；引線不穿過其他名稱）
+    let hit = near.find((b) => free(b, true)) || null;
     let leader = null;
+
+    // 2. 遠處：在同一區內把所有位置（上下左右、斜角、泡泡正上方／正下方置中…）都列出來，
+    //    離泡泡最近的先試；名稱框不壓任何泡泡（自己的也不壓，至少隔 MIN_GAP），從名稱畫引線到泡泡邊緣，引線不穿過其他名稱與一定要避開的字
     if (!hit) {
       const far = [];
-      const maxK = Math.ceil((reg.y1 - reg.y0) / LABEL_LINE) + Math.ceil(Math.abs(it.cy - (reg.y0 + reg.y1) / 2) / LABEL_LINE) + 1;
-      const maxDx = Math.max(0, reg.x1 - reg.x0);
-      for (const side of ['r', 'l']) {
-        for (let k = -maxK; k <= maxK; k += 1) {
-          for (let dx = 0; dx <= maxDx; dx += FAR_DX) {
-            if (dx === 0 && Math.abs(k) <= NEAR_LINES) continue; // 近處已經試過
-            const b = box(side, k, dx);
-            if (b.y0 < reg.y0 || b.y1 > reg.y1 || b.x0 < reg.x0 || b.x1 > reg.x1) continue;
-            const cx = Math.min(Math.max(it.cx, b.x0), b.x1); const cy = Math.min(Math.max(it.cy, b.y0), b.y1);
-            far.push({ b, d: Math.hypot(cx - it.cx, cy - it.cy) });
-          }
+      for (let y0 = reg.y0; y0 + ASC + DESC <= reg.y1 + 1e-9; y0 += 1) {
+        for (let x0 = reg.x0; x0 + w <= reg.x1 + 1e-9; x0 += FAR_STEP) {
+          const b = { x0, x1: x0 + w, y0, y1: y0 + ASC + DESC, y: y0 + ASC, k: Math.round((y0 + ASC - (it.cy + 4)) / LABEL_LINE) };
+          const nx = Math.min(Math.max(it.cx, b.x0), b.x1); const ny = Math.min(Math.max(it.cy, b.y0), b.y1);
+          const d = Math.hypot(nx - it.cx, ny - it.cy) - it.r;
+          if (d < MIN_GAP) continue;
+          far.push({ b, d, c: Math.hypot((b.x0 + b.x1) / 2 - it.cx, (b.y0 + b.y1) / 2 - it.cy) });
         }
       }
-      far.sort((a, z) => a.d - z.d);
-      for (const avoidSoft of [true, false]) {
-        for (const { b } of far) {
-          if (!free(b, avoidSoft)) continue;
-          const l = leaderOf(b, it);
-          const seg = [{ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }];
-          if (placed.some((p) => segmentHitsBox(...seg, p.box)) || hard.some((h) => segmentHitsBox(...seg, h))) continue;
-          hit = b; leader = l; break;
-        }
-        if (hit) break;
+      far.sort((p, q) => p.d - q.d || p.c - q.c);
+      for (const { b } of far) {
+        if (!free(b, true)) continue;
+        const l = leaderOf(b, it);
+        const seg = [{ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }];
+        if (placed.some((p) => segmentHitsBox(...seg, p.box)) || hard.some((h) => segmentHitsBox(...seg, h))) continue;
+        hit = b; leader = l; break;
       }
     }
+
+    // 近處、遠處都找不到不壓泡泡的位置：近處允許壓到別的泡泡（名稱有白邊，看得清楚；自己的泡泡不會壓到）
+    if (!hit) hit = near.find((b) => free(b, false)) || null;
 
     // 3. 同一區內放不下：不標
     if (!hit) { skipped.push(it.key); continue; }
