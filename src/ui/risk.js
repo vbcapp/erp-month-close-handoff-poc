@@ -14,6 +14,7 @@ import { customerRisk, heatRow, RISK_QUADRANTS, riskOverdue, riskRanking, riskHe
 import { quadAxis } from '../calc/insights.js';
 import { el } from './dom.js';
 import { svg, monthShort } from './charts.js';
+import { wanOrLess } from '../calc/charts.js';
 import { tickMoney, medianNote } from './insights.js';
 import { placeLabels, attachLeader, LEADER_MIN_PX } from './labelPlace.js';
 
@@ -203,13 +204,14 @@ export function riskBlock(ctx) {
       y0: p.up ? T : p.drop >= 0 ? yD : y0, y1: p.up ? yD : p.drop >= 0 ? y0 : T + PH,
     },
     }));
-  const layout = (items, k, width) => placeLabels(items,
+  const layout = (items, k, width, vert) => placeLabels(items,
     {
       hard: hardBoxes,
       soft: q.plotted.map((p) => ({ cx: xs(p.revenue), cy: ys(p.drop), r: radius(p) * k })), // 泡泡照真正的圓算
       frame: { x0: L + 2, x1: L + PW - 2, y0: T + 2, y1: T + PH - 2 },
       width,
       unit: k, // 每 1 螢幕 px 等於幾個圖座標單位
+      ...vert, // 實際字框的上下邊（量得到時）
     });
   const nameLayer = svg('g', { class: 'rk-names', ...hide });
   chart.append(nameLayer);
@@ -220,17 +222,24 @@ export function riskBlock(ctx) {
     const items = itemsAt(k);
     // 圖已經在畫面上時，先把每個名稱寫一次、量實際字寬（getComputedTextLength），用實量值擺放：
     // 擺放外框＝實際字框，判斷「引線穿不穿過別的名稱」時用的就是實際畫出來的字和線（補測四）。量不到才用估計值。
+    // 上下邊也用實量（getBBox：基線上方／下方），擺放框＝實際字框，「離泡泡 ≥ 6px 才畫引線」就照實際字框判斷（總控 12/5：
+    // 原本用估計的上下邊，比實際字高一點點，實際離泡泡 6.4px 的名稱被判成不到 6px、沒畫引線）。
     const measuredW = new Map();
+    let vert = {};
     if (chart.isConnected) {
       for (const it of items) {
-        const probe = svg('text', { class: 'rk-name' }, it.text);
+        const probe = svg('text', { class: 'rk-name', x: 0, y: 0 }, it.text);
         nameLayer.append(probe);
-        try { const w = probe.getComputedTextLength(); if (w > 0) measuredW.set(it.text, w); } catch { /* 量不到就用估計值 */ }
+        try {
+          const w = probe.getComputedTextLength(); if (w > 0) measuredW.set(it.text, w);
+          const bb = probe.getBBox();
+          if (bb.height > 0) vert = { asc: Math.max(vert.asc ?? 0, -bb.y), desc: Math.max(vert.desc ?? 0, bb.y + bb.height) }; // 混到備用字型時取最大
+        } catch { /* 量不到就用估計值 */ }
         probe.remove();
       }
     }
     const width = (s) => measuredW.get(s) ?? labelW(s);
-    const { placed: labels, skipped: unlabeled } = layout(items, k, width);
+    const { placed: labels, skipped: unlabeled } = layout(items, k, width, vert);
     const lines = svg('g', {}); const texts = svg('g', {});
     nameLayer.replaceChildren(lines, texts);
     // 先照擺放位置寫字、量實際字寬，再讓字靠泡泡那一邊對齊；實際字框到泡泡邊緣 ≥ 6px 才畫引線（attachLeader）
@@ -286,7 +295,6 @@ export function riskBlock(ctx) {
   // ---------- v3.0 2-3 右側「毛利少賺多少」排行（窄寬度放到圖的下方；手機在象限小表上面） ----------
   const rank = riskRanking(q, od, codeOf);
   const first = rank[0]?.impact || 1;
-  const wanOrLess = (v) => (v < 1000 ? '不到 0.1 萬' : `${wan1(v)} 萬`);
   const rankNode = el('div', { class: 'rk-rank' },
     el('p', { class: 'rk-rank-h' }, `毛利少賺多少（前 ${RISK_RANK_TOP} 名）`),
     el('p', { class: 'rk-rank-sub' }, `如果毛利率維持 ${compLabel}合併的水準，這個月會多賺的毛利。`),

@@ -241,3 +241,62 @@ test('2-3 毛利少賺排行：影響金額 > 0、由大到小、同額依收入
   assert.equal(r.find((x) => x.key === 'kE').hasOverdue, false);
   assert.deepEqual(riskRanking(quad([['kF', 'maintain', 0]]), new Map()), []);
 });
+
+// ---------- 12/5 總控驗收後修正 ----------
+import { wanOrLess, lossText } from '../src/calc/charts.js';
+import { placeLabels, attachLeader, gapToBubble, LEADER_MIN_PX } from '../src/ui/labelPlace.js';
+
+test('12/5 修正 1：比上月的縮短版，上月收入為負時加「（參考）」；完整版照舊「（僅供參考）」', () => {
+  const mm = monthOverMonth([mo('2026-10', -100, -70), mo('2026-11', 100, 63)]);
+  assert.equal(mm[1].ref, true);
+  assert.equal(momText(mm[1]), '比上月 ▲ 7.0 點（僅供參考）');
+  assert.equal(momText(mm[1], true), '▲7.0（參考）');
+  const plain = monthOverMonth([mo('2026-10', 100, 70), mo('2026-11', 100, 69.3)]);
+  assert.equal(momText(plain[1], true), '▲0.7');
+});
+
+test('12/5 修正 2：金額先四捨五入到整數元，再判斷有沒有不到 1,000 元', () => {
+  const almost = 0.1 * 3 * 10000 / 3 - 1e-10; // 999.99999… 這類浮點誤差
+  assert.ok(almost < 1000);
+  assert.equal(wanOrLess(almost), '0.1 萬');
+  assert.equal(wanOrLess(1000), '0.1 萬');
+  assert.equal(wanOrLess(999.5), '0.1 萬');   // 四捨五入是 1,000 元
+  assert.equal(wanOrLess(999.4), '不到 0.1 萬');
+  assert.equal(wanOrLess(0), '不到 0.1 萬');
+  assert.equal(wanOrLess(15000), '1.5 萬');
+  // 排行：影響金額 999.99… 和 1,000 寫法一樣；四捨五入到元是 0 的不算少賺
+  const q = quad([['kA', 'priority', almost, 10], ['kB', 'priority', 1000, 10], ['kC', 'watch', 1e-9, 10]]);
+  const r = riskRanking(q, new Map());
+  assert.deepEqual(r.map((x) => x.key), ['kB', 'kA']);
+  assert.deepEqual(r.map((x) => wanOrLess(x.impact)), ['0.1 萬', '0.1 萬']);
+});
+
+test('12/5 修正 6：虧損不到 1,000 元寫「虧不到 0.1 萬」，不寫「虧 0.0 萬」', () => {
+  assert.equal(lossText(200), '虧不到 0.1 萬');
+  assert.equal(lossText(999.99999999), '虧 0.1 萬');
+  assert.equal(lossText(12345), '虧 1.2 萬');
+  assert.equal(lossText(123456789, '-'), '虧 12,345.7 萬');
+});
+
+test('12/5 修正 4：擺放框的上下邊可以用實際量到的字框（asc／desc），引線判斷就照實際字框', () => {
+  const it = { key: 'k1', text: '虛構甲', cx: 200, cy: 100, r: 6 };
+  const frame = { x0: 0, x1: 400, y0: 0, y1: 300 };
+  const width = () => 33;
+  const est = placeLabels([it], { frame, width }).placed[0];
+  const real = placeLabels([it], { frame, width, asc: 11.2, desc: 2.9 }).placed[0];
+  assert.ok(Math.abs(est.box.y1 - est.box.y0 - (11.5 + 3.1)) < 1e-9); // 沒量到：估計值
+  assert.ok(Math.abs(real.box.y0 - (real.y - 11.2)) < 1e-9);  // 量到：實際字框
+  assert.ok(Math.abs(real.box.y1 - (real.y + 2.9)) < 1e-9);
+  // 隨機：用實際字框擺好的每個名稱，「離泡泡 ≥ 6 ⇔ 有引線」都是照實際字框算的
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let n = 0; n < 60; n += 1) {
+    const items = Array.from({ length: 6 }, (_, i) => ({ key: `k${i}`, text: `虛構${'乙丙丁戊己庚'[i]}`, cx: 40 + rnd() * 320, cy: 30 + rnd() * 240, r: 6 }));
+    const res = placeLabels(items, { frame, width, asc: 11.2, desc: 2.9, soft: items.map((x) => ({ cx: x.cx, cy: x.cy, r: x.r })) });
+    for (const lb of res.placed) {
+      const x = items.find((y) => y.key === lb.key);
+      assert.ok(Math.abs(lb.box.y1 - lb.box.y0 - (11.2 + 2.9)) < 1e-9);
+      const fit = attachLeader(lb, x, 33);
+      assert.equal(!!fit.leader, gapToBubble({ x0: fit.x - (fit.anchor === 'end' ? 33 : fit.anchor === 'middle' ? 16.5 : 0), x1: fit.x + (fit.anchor === 'start' ? 33 : fit.anchor === 'middle' ? 16.5 : 0), y0: lb.box.y0, y1: lb.box.y1 }, x) >= LEADER_MIN_PX - 1e-9);
+    }
+  }
+});

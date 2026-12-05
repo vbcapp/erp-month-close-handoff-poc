@@ -210,6 +210,21 @@ export function wanText(v, minus = '−') {
 }
 
 /**
+ * 金額寫成萬元，但不到 1,000 元寫「不到 0.1 萬」（2-3 排行、1-3 虧損段共用）。
+ * 先四捨五入到整數元再判斷，免得 999.99… 這種浮點誤差一下寫「0.1 萬」一下寫「不到 0.1 萬」（總控 12/5）。
+ */
+export function wanOrLess(v, minus = '−') {
+  const r = roundHalfAway(v, 0);
+  return Math.abs(r) < 1000 ? '不到 0.1 萬' : `${wanText(r, minus)} 萬`;
+}
+
+/** 1-3 虧損段的字：「虧 1.2 萬」；不到 1,000 元寫「虧不到 0.1 萬」（總控 12/5：「虧 0.0 萬」看起來像沒虧）。loss＝毛利的絕對值 */
+export function lossText(loss, minus = '−') {
+  const t = wanOrLess(loss, minus);
+  return t.startsWith('不到') ? `虧${t}` : `虧 ${t}`;
+}
+
+/**
  * 1-4 第 3 行「比上月」：每個月和前一個月（rows 裡的前一個）的毛利率差（點）。
  * kind：'first' 圖上第一個月（不寫）、'none' 本月無交易、'na' 本月收入＝0（月份下方寫不適用）、
  *       'negSelf' 本月收入為負（不寫比上月）、'prevNone' 上個月無交易或不適用、'ok'。
@@ -231,13 +246,14 @@ export function monthOverMonth(rows, dropPoints = MARGIN_ALERT.dropPoints) {
   });
 }
 
-/** 比上月的文字：「比上月 ▼ 1.2 點」「比上月 ▲ 0.8 點」「比上月 0.0 點」；compact 時縮成「▼1.2」 */
+/** 比上月的文字：「比上月 ▼ 1.2 點」「比上月 ▲ 0.8 點」「比上月 0.0 點」；compact 時縮成「▼1.2」。
+ * 上個月收入為負（ref）：完整版加「（僅供參考）」、縮短版加「（參考）」（總控 12/5 裁定） */
 export function momText(mm, compact = false) {
   if (mm.kind === 'prevNone') return '上月不能比較';
   if (mm.kind !== 'ok') return null;
   const v = mm.shown;
   const ref = mm.ref ? '（僅供參考）' : '';
-  if (compact) return `${v < 0 ? '▼' : v > 0 ? '▲' : ''}${Math.abs(v).toFixed(1)}`;
+  if (compact) return `${v < 0 ? '▼' : v > 0 ? '▲' : ''}${Math.abs(v).toFixed(1)}${mm.ref ? '（參考）' : ''}`;
   return `比上月 ${v < 0 ? '▼ ' : v > 0 ? '▲ ' : ''}${Math.abs(v).toFixed(1)} 點${ref}`;
 }
 

@@ -8,7 +8,7 @@
 
 import { MARGIN_ALERT } from '../config.js';
 import { roundHalfAway, fmtMoney, fmtPct, fmtPoints } from '../calc/util.js';
-import { monthOverMonth, momText, belowAverage, wanText } from '../calc/charts.js';
+import { monthOverMonth, momText, belowAverage, wanText, lossText } from '../calc/charts.js';
 import { el } from './dom.js';
 import { profitLabelSpot } from './labelPlace.js';
 
@@ -109,8 +109,15 @@ export function monthlyStack(rows, o) {
     const y0 = r2(MS_TOP + vmax * scale);
     const plotBot = r2(y0 + vneg * scale + (vneg > 0 ? 18 : 0));
     const AX = plotBot + 16;
-    const anyYear = rows.some((m, i) => i === 0 || m.month.endsWith('-01'));
-    const H = r2(AX + 32 + (anyYear ? 26 : 14));
+    // 比上月的字放不放得下：最長的那句比柱寬（slot）寬，就全部縮成「▼1.2」
+    const momFull = mom.map((mm) => momText(mm));
+    const compact = momFull.some((t) => t && measure(t, 'ms-mom') > slot - 4);
+    // 縮短版加了「（參考）」還是比柱寬寬時，「（參考）」換到下一行（總控 12/5：縮短版也要看得到僅供參考）
+    const refSplit = mom.map((mm, i) => compact && mm.kind === 'ok' && mm.ref && rows[i].rows && !rows[i].negative
+      && measure(momText(mm, true), 'ms-mom') > slot - 4);
+    const isYear = (m, i) => i === 0 || m.month.endsWith('-01');
+    const extra = Math.max(0, ...rows.map((m, i) => (isYear(m, i) ? 1 : 0) + (refSplit[i] ? 1 : 0)));
+    const H = r2(AX + 32 + [14, 26, 41][extra]);
     chart.setAttribute('viewBox', `0 0 ${r2(W)} ${H}`);
     chart.replaceChildren(
       svg('defs', {}, svg('pattern', { id: 'ms-hatch', patternUnits: 'userSpaceOnUse', width: 6, height: 6, patternTransform: 'rotate(45)' },
@@ -127,9 +134,6 @@ export function monthlyStack(rows, o) {
     const obstacles = []; // 所有長條、柱頂數字（毛利標籤不能碰到）
     const segs = [];      // 要放數字的段
     const tops = [];      // 柱頂收入數字
-    // 比上月的字放不放得下：最長的那句比柱寬（slot）寬，就全部縮成「▼1.2」
-    const momFull = mom.map((mm) => momText(mm));
-    const compact = momFull.some((t) => t && measure(t, 'ms-mom') > slot - 4);
     rows.forEach((m, i) => {
       const x = cx(i); const bx = r2(x - barW / 2);
       const isBase = m.month === o.baseMonth;
@@ -178,7 +182,7 @@ export function monthlyStack(rows, o) {
     const frame = { x0: 0, x1: W - 2, y0: 0, y1: plotBot };
     const placed = [];
     for (const s of segs) {
-      const txt = s.segKind === 'loss' ? `虧 ${wanText(-s.m.profit, '-')} 萬` : wanText(s.m.profit, '-');
+      const txt = s.segKind === 'loss' ? lossText(-s.m.profit, '-') : wanText(s.m.profit, '-'); // 虧 1.2 萬／虧不到 0.1 萬
       const top = tops.find((tp) => tp.i === s.i);
       if (!s.seg || s.seg.y1 - s.seg.y0 <= 0) { top.sub = s.segKind === 'loss' ? txt : `毛利 ${txt}`; top.subLoss = s.segKind === 'loss'; continue; }
       const w = measure(txt, 'ms-seg');
@@ -211,10 +215,12 @@ export function monthlyStack(rows, o) {
       let third = null; let thirdCls = 'ms-mom';
       if (m.rows && m.negative) { third = '僅供參考'; thirdCls += ' is-ref'; } else if (mm.kind === 'ok' || mm.kind === 'prevNone') {
         third = mm.kind === 'prevNone' && compact ? '不能比較' : momText(mm, compact);
+        if (refSplit[i]) third = third.replace('（參考）', '');
         if (mm.kind === 'ok' && mm.tone) thirdCls += ` is-${mm.tone}`;
       }
       if (third) axis.append(svg('text', { class: thirdCls, x, y: AX + 29, 'text-anchor': 'middle', 'data-month': m.month }, third));
-      if (i === 0 || m.month.endsWith('-01')) axis.append(svg('text', { class: 'axis-year', x, y: AX + 42, 'text-anchor': 'middle' }, m.month.slice(0, 4)));
+      if (refSplit[i]) axis.append(svg('text', { class: 'ms-mom is-ref', x, y: AX + 44, 'text-anchor': 'middle', 'data-month': m.month }, '（參考）'));
+      if (isYear(m, i)) axis.append(svg('text', { class: 'axis-year', x, y: AX + (refSplit[i] ? 57 : 42), 'text-anchor': 'middle' }, m.month.slice(0, 4)));
     });
   };
 

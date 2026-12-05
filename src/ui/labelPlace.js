@@ -92,10 +92,11 @@ export function attachLeader(lb, it, textW, minLeader = LEADER_MIN_PX) {
  * @param {{ hard?: any[], soft?: any[], frame: {x0:number,x1:number,y0:number,y1:number}, width: (text: string) => number, unit?: number }} o
  *   hard：一定要避開（象限名稱、0 線下灰字）；soft：泡泡（{cx, cy, r} 照圓算，或外框）；
  *   width：名稱的字寬（畫面上量得到時給實量值，擺放外框＝實際字框左右各加 1，引線判斷才和畫出來的一樣）；region：該泡泡所在的區（沒給就是整個 frame）；
- *   unit：每 1 螢幕 px 等於幾個圖座標單位（沒給當 1）；move：放不下時要不要回頭挪動（測試用，預設要）
+ *   unit：每 1 螢幕 px 等於幾個圖座標單位（沒給當 1）；move：放不下時要不要回頭挪動（測試用，預設要）；
+ *   asc／desc：字框在基線上方／下方的高度（畫面上量得到時給實量值，擺放框的上下邊＝實際字框；沒給用估計值 ASC／DESC，總控 12/5）
  * @returns {{ placed: { key: string, text: string, x: number, y: number, box: any, lines: number, leader: any }[], skipped: string[] }}
  */
-export function placeLabels(items, { hard = [], soft = [], frame, width, unit = 1, move = true }) {
+export function placeLabels(items, { hard = [], soft = [], frame, width, unit = 1, move = true, asc = ASC, desc = DESC }) {
   const GAP = Math.max(0, NEAR_GAP_PX * unit - PAD); // 外框和泡泡的間隔；字再往內 PAD，所以字和泡泡隔 NEAR_GAP_PX
   const minLeader = LEADER_MIN_PX * unit;
 
@@ -111,7 +112,7 @@ export function placeLabels(items, { hard = [], soft = [], frame, width, unit = 
     const box = (side, k) => {
       const y = it.cy + 4 + k * LABEL_LINE;
       const x0 = side === 'r' ? it.cx + it.r + GAP : it.cx - it.r - GAP - w;
-      return { x0, x1: x0 + w, y0: y - ASC, y1: y + DESC, y, side, k };
+      return { x0, x1: x0 + w, y0: y - asc, y1: y + desc, y, side, k };
     };
     // 1. 近處（規格順序）
     const near = [];
@@ -123,9 +124,9 @@ export function placeLabels(items, { hard = [], soft = [], frame, width, unit = 
     const far = () => {
       if (farList) return farList;
       const list = [];
-      for (let y0 = reg.y0; y0 + ASC + DESC <= reg.y1 + 1e-9; y0 += 1) {
+      for (let y0 = reg.y0; y0 + asc + desc <= reg.y1 + 1e-9; y0 += 1) {
         for (let x0 = reg.x0; x0 + w <= reg.x1 + 1e-9; x0 += FAR_STEP) {
-          const b = { x0, x1: x0 + w, y0, y1: y0 + ASC + DESC, y: y0 + ASC, k: Math.round((y0 + ASC - (it.cy + 4)) / LABEL_LINE) };
+          const b = { x0, x1: x0 + w, y0, y1: y0 + asc + desc, y: y0 + asc, k: Math.round((y0 + asc - (it.cy + 4)) / LABEL_LINE) };
           const d = gapToBubble(b, it);
           if (d < MIN_GAP) continue;
           list.push({ b, d, c: Math.hypot((b.x0 + b.x1) / 2 - it.cx, (b.y0 + b.y1) / 2 - it.cy) });

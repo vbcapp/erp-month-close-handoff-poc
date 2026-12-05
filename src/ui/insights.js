@@ -377,7 +377,7 @@ function drawChurnLate(x, ctx, n) {
 /** 中位數的白話說明（本人指示 2026-12-04：「不然一般人不知道什麼是中位數」）；N＝實際畫進圖的家數。客戶獲利風險四象限用 */
 export const medianNote = (n) => `中位數＝把這 ${n} 家客戶依收入由小到大排好，排在正中間那一家的收入（家數是偶數時，取中間兩家的平均）。一半客戶收入比它高、一半比它低。`;
 export const tickMoney = (v) => {
-  if (v < 10000) return `${fmtInt(v)} 元`;
+  if (roundHalfAway(v, 0) < 10000) return `${fmtInt(v)} 元`; // 先四捨五入到元再比，免得 9,999.99… 寫成「10,000 元」
   const w = roundHalfAway(v / 10000, 1);
   return `${Number.isInteger(w) ? fmtInt(w) : w.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} 萬`;
 };

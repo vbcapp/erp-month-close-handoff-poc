@@ -111,14 +111,14 @@ export function riskOverdue(report) {
 }
 
 /**
- * 2-3 毛利少賺多少：畫進圖的客戶中影響金額 > 0 的，依影響金額由大到小取前 top 名
+ * 2-3 毛利少賺多少：畫進圖的客戶中影響金額（四捨五入到元）> 0 的，依影響金額由大到小取前 top 名
  * （同額依本月收入由大到小、再依代號）。金額＝原本的影響金額。
  * @param {ReturnType<typeof customerRisk>} q
  * @param {Map<string, number>} overdue riskOverdue()
  * @param {(key: string) => string} [codeOf] 代號（同額排序用）
  */
 export function riskRanking(q, overdue, codeOf = (k) => k, top = RISK_RANK_TOP) {
-  return q.plotted.filter((p) => p.impact > 0)
+  return q.plotted.filter((p) => roundHalfAway(p.impact, 0) > 0) // 四捨五入到元後 > 0 才算少賺（浮點誤差的 0.000… 不進排行）
     .sort((a, b) => b.impact - a.impact || b.revenue - a.revenue || String(codeOf(a.key)).localeCompare(String(codeOf(b.key))))
     .slice(0, top)
     .map((p) => ({ key: p.key, impact: p.impact, revenue: p.revenue, quadrant: p.quadrant, overdue: overdue.get(p.key) ?? 0, hasOverdue: overdue.has(p.key) }));
