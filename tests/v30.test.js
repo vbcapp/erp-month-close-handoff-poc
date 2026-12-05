@@ -1,0 +1,243 @@
+// v3.0 兩張圖改版規格 第六節要求的單元測試：
+// 1-6 結論標題 T1～T18、2-4 四象限標題 Q1～Q8、比上月 0.0／−0.04／−4.95／−5.0、低於期間平均剛好相等、毛利標籤四種擺法，
+// 另含毛利少賺排行（排序、同額、前 5 名、逾期）。客戶名稱一律是自己虛構的代號，不用任何驗收資料。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { monthlyHeadline, monthOverMonth, momText, belowAverage, wanText } from '../src/calc/charts.js';
+import { riskOverdue, riskRanking, riskHeadline } from '../src/calc/risk.js';
+import { profitLabelSpot, SEG_LABEL_GAP } from '../src/ui/labelPlace.js';
+
+/** 一個月的彙總列（形狀同 companyMonthly）：有交易 */
+const mo = (month, revenue, cost) => ({
+  month, rows: 3, revenue, cost, profit: revenue - cost,
+  margin: revenue === 0 ? null : (revenue - cost) / revenue, negative: revenue < 0,
+});
+/** 無交易的月 */
+const none = (month) => ({ month, rows: 0, revenue: 0, cost: 0, profit: 0, margin: null, negative: false });
+
+const BASE = '2026-11';
+/** 圖上三個月：S＝9 月、中間 10 月（不影響標題）、B＝11 月 */
+const head = (S, B, mid = mo('2026-10', 1, 1)) => {
+  const rows = [S, mid, B];
+  return monthlyHeadline(rows, rows, BASE);
+};
+const S0 = mo('2026-09', 100000, 60000); // S：收入 10.0 萬、毛利 4.0 萬
+
+test('1-6 T1：期間只有 1 個月（或圖上只有基準月有交易）', () => {
+  const b = mo('2026-11', 100000, 80000);
+  const h = monthlyHeadline([b], [b], BASE);
+  assert.equal(h.id, 'T1');
+  assert.equal(h.text, '只有 11 月 1 個月的資料：收入 10.0 萬、毛利 2.0 萬（毛利率 20.0%）');
+  // 圖上前面的月份都沒有交易 → S＝B，也是 T1
+  const rows = [none('2026-09'), none('2026-10'), b];
+  assert.equal(monthlyHeadline(rows, rows, BASE).id, 'T1');
+  // 收入 = 0：毛利率寫「不適用」；收入為負：寫「僅供參考」
+  const z = mo('2026-11', 0, 500);
+  assert.equal(monthlyHeadline([z], [z], BASE).text, '只有 11 月 1 個月的資料：收入 0.0 萬、毛利 −0.1 萬（毛利率 不適用）');
+  const n = mo('2026-11', -10000, -6000);
+  assert.match(monthlyHeadline([n], [n], BASE).text, /（毛利率 40\.0%，僅供參考）$/);
+});
+
+test('1-6 T2～T5：基準月無交易、S 收入 0／負、B 收入 0／負', () => {
+  assert.deepEqual(
+    [head(S0, none('2026-11')).id, head(S0, none('2026-11')).text],
+    ['T2', '11 月沒有交易，沒辦法和 9 月比較'],
+  );
+  const b = mo('2026-11', 100000, 80000);
+  assert.equal(head(mo('2026-09', 0, 500), b).text, '9 月收入是 0，沒辦法算變化百分比；11 月收入 10.0 萬、毛利 2.0 萬');
+  assert.equal(head(mo('2026-09', -10000, -8000), b).text, '9 月收入是負的，沒辦法算變化百分比；11 月收入 10.0 萬、毛利 2.0 萬');
+  const t5a = head(S0, mo('2026-11', 0, 1000));
+  assert.equal(t5a.id, 'T5');
+  assert.equal(t5a.text, '11 月收入是 0，毛利 −0.1 萬，沒辦法和 9 月比百分比');
+  assert.equal(head(S0, mo('2026-11', -20000, -15000)).text, '11 月收入是負的，毛利 −0.5 萬，沒辦法和 9 月比百分比');
+});
+
+test('1-6 T6：S 毛利 ≤ 0；B 毛利 < 0 時句尾加「已經是負的」', () => {
+  const a = head(mo('2026-09', 100000, 100000), mo('2026-11', 110000, 90000));
+  assert.equal(a.id, 'T6');
+  assert.equal(a.text, '毛利從 9 月的 0.0 萬變成 11 月的 2.0 萬；收入比 9 月多 10%');
+  const b = head(mo('2026-09', 100000, 120000), mo('2026-11', 100000, 110000));
+  assert.equal(b.text, '毛利從 9 月的 −2.0 萬變成 11 月的 −1.0 萬；收入和 9 月差不多，11 月毛利已經是負的（−1.0 萬）');
+  const c = head(mo('2026-09', 100000, 120000), mo('2026-11', 80000, 70000));
+  assert.equal(c.text, '毛利從 9 月的 −2.0 萬變成 11 月的 1.0 萬；收入比 9 月少 20%');
+});
+
+test('1-6 T7～T18：依四捨五入後的 rr、gr 選句型，數字和句子對得起來', () => {
+  const cases = [
+    // [B 收入, B 成本, 句型, 標題]（S＝收入 10 萬、成本 6 萬、毛利 4 萬）
+    [65000, 43000, 'T7', '毛利比 9 月少 45%，掉得比收入（−35%）還快'],
+    [50000, 20000, 'T8', '毛利比 9 月少 25%，掉得比收入（−50%）慢'],
+    [50000, 30000, 'T9', '毛利和收入都比 9 月少 50%'],
+    [100000, 70000, 'T10', '收入和 9 月差不多，毛利卻少 25%'],
+    [120000, 90000, 'T11', '收入比 9 月多 20%，毛利卻少 25%'],
+    [100000, 60000, 'T12', '毛利和收入都和 9 月差不多'],
+    [120000, 80000, 'T13', '毛利和 9 月差不多，收入（+20%）'],
+    [80000, 30000, 'T14', '收入比 9 月少 20%，毛利卻多 25%'],
+    [100000, 50000, 'T15', '收入和 9 月差不多，毛利多 25%'],
+    [110000, 50000, 'T16', '毛利比 9 月多 50%，成長得比收入（+10%）還快'],
+    [150000, 100000, 'T17', '毛利比 9 月多 25%，但成長得比收入（+50%）慢'],
+    [120000, 72000, 'T18', '毛利和收入都比 9 月多 20%'],
+  ];
+  for (const [r, c, id, text] of cases) {
+    const h = head(S0, mo('2026-11', r, c));
+    assert.equal(h.id, id, `${id} ${text}`);
+    assert.equal(h.text, text);
+  }
+  // T7～T18 也會接「毛利已經是負的」：S 毛利 > 0、B 毛利 < 0 → gr < 0、rr＝0 → T10 加句尾
+  const neg = head(S0, mo('2026-11', 100000, 112000));
+  assert.equal(neg.id, 'T10');
+  assert.equal(neg.text, '收入和 9 月差不多，毛利卻少 130%，11 月毛利已經是負的（−1.2 萬）');
+});
+
+test('1-6 比較用四捨五入後的整數：rr −0.4% 算差不多；gr、rr 都進位成 −35 算相等', () => {
+  const a = head(S0, mo('2026-11', 99600, 69600)); // rr −0.4 → 0；gr −25
+  assert.deepEqual([a.id, a.rr, a.gr], ['T10', 0, -25]);
+  const b = head(S0, mo('2026-11', 64800, 38960)); // rr −35.2、gr −35.4 → 都是 −35
+  assert.deepEqual([b.id, b.rr, b.gr], ['T9', -35, -35]);
+  assert.equal(b.text, '毛利和收入都比 9 月少 35%');
+  const c = head(S0, mo('2026-11', 100500, 60000)); // rr 0.5 往遠離 0 進位成 1
+  assert.equal(c.rr, 1);
+});
+
+test('1-6 S＝圖上第一個有交易的月份；跨年寫「2025 年 12 月」', () => {
+  const rows = [none('2026-08'), S0, mo('2026-10', 1, 1), mo('2026-11', 100000, 70000)];
+  assert.equal(monthlyHeadline(rows, rows, BASE).S, '2026-09');
+  const y = [mo('2025-12', 100000, 60000), mo('2026-11', 100000, 70000)];
+  assert.equal(monthlyHeadline(y, y, BASE).text, '收入和 2025 年 12 月差不多，毛利卻少 25%');
+});
+
+test('1-4 比上月：0.0／−0.04（顯示 0.0、不加箭頭、灰字）／−4.95（顯示 −5.0 紅）／−5.0 紅／−4.94 橘', () => {
+  const p = 0.3;
+  const rows = [
+    mo('2026-05', 100, 100 * (1 - p)),
+    mo('2026-06', 100, 100 * (1 - p)),                 // 0.0
+    mo('2026-07', 100, 100 * (1 - (p - 0.0004))),      // −0.04
+    mo('2026-08', 100, 100 * (1 - p)),
+    mo('2026-09', 100, 100 * (1 - (p - 0.0495))),      // −4.95
+    mo('2026-10', 100, 100 * (1 - p)),
+    mo('2026-11', 100, 100 * (1 - (p - 0.05))),        // −5.0
+  ];
+  const mm = monthOverMonth(rows);
+  assert.equal(mm[0].kind, 'first');
+  assert.equal(momText(mm[0]), null);
+  assert.deepEqual([mm[1].shown, mm[1].tone, momText(mm[1])], [0, null, '比上月 0.0 點']);
+  assert.deepEqual([mm[2].shown, mm[2].tone, momText(mm[2]), momText(mm[2], true)], [0, null, '比上月 0.0 點', '0.0']);
+  assert.deepEqual([mm[4].shown, mm[4].tone, momText(mm[4]), momText(mm[4], true)], [-5, 'bad', '比上月 ▼ 5.0 點', '▼5.0']);
+  assert.deepEqual([mm[6].shown, mm[6].tone, momText(mm[6])], [-5, 'bad', '比上月 ▼ 5.0 點']);
+  const warn = monthOverMonth([mo('2026-10', 100, 70), mo('2026-11', 100, 100 * (1 - 0.2506))]);
+  assert.deepEqual([warn[1].shown, warn[1].tone, momText(warn[1])], [-4.9, 'warn', '比上月 ▼ 4.9 點']);
+  const up = monthOverMonth([mo('2026-10', 100, 70), mo('2026-11', 100, 62)]);
+  assert.deepEqual([up[1].tone, momText(up[1]), momText(up[1], true)], [null, '比上月 ▲ 8.0 點', '▲8.0']);
+});
+
+test('1-4 比上月的不能比較：上月無交易／收入 0 → 上月不能比較；本月收入為負不寫；上月收入為負加（僅供參考）', () => {
+  const mm = monthOverMonth([
+    mo('2026-06', 100, 70), none('2026-07'), mo('2026-08', 100, 70), mo('2026-09', 0, 10),
+    mo('2026-10', 100, 70), mo('2026-11', -100, -60), mo('2026-12', 100, 70),
+  ]);
+  assert.deepEqual(mm.map((m) => m.kind), ['first', 'none', 'prevNone', 'na', 'prevNone', 'negSelf', 'ok']);
+  assert.equal(momText(mm[2]), '上月不能比較');
+  assert.equal(momText(mm[5]), null);
+  assert.equal(mm[6].ref, true);
+  assert.equal(momText(mm[6]), '比上月 ▼ 10.0 點（僅供參考）');
+});
+
+test('1-4 低於期間平均：用小數 1 位的顯示值比，剛好相等不算低於', () => {
+  assert.equal(belowAverage(0.193, 0.193), false);
+  assert.equal(belowAverage(0.19296, 0.19304), false); // 實際較低，但顯示都是 19.3%
+  assert.equal(belowAverage(0.1924, 0.1926), true);    // 19.2% < 19.3%
+  assert.equal(belowAverage(0.2, 0.193), false);
+  assert.equal(belowAverage(null, 0.2), false);
+  assert.equal(belowAverage(0.1, null), false);
+});
+
+test('萬元文字：小數 1 位、四捨五入、負號用 −', () => {
+  assert.equal(wanText(4299000), '429.9');
+  assert.equal(wanText(830000), '83.0');
+  assert.equal(wanText(500), '0.1');
+  assert.equal(wanText(0), '0.0');
+  assert.equal(wanText(-12345), '−1.2');
+  assert.equal(wanText(12345678), '1,234.6');
+});
+
+test('1-4 毛利標籤四種擺法：段內 → 右邊 → 左邊 → 柱頂下一行', () => {
+  const frame = { x0: -100, x1: 200, y0: -50, y1: 80 };
+  const tall = { x0: 0, x1: 40, y0: 0, y1: 20 };
+  // 1. 段高 ≥ 18、字寬 ≤ 長條寬 − 4 → 段內置中
+  const a = profitLabelSpot(tall, 36, { frame });
+  assert.equal(a.pos, 'in');
+  assert.equal(a.box.x0, 2);
+  // 字寬比長條寬 − 4 多 1px → 不放段內
+  assert.equal(profitLabelSpot(tall, 37, { frame }).pos, 'right');
+  // 2. 段太矮 → 長條右邊，左緣離長條 3px，和段的垂直中線對齊
+  const low = { x0: 0, x1: 40, y0: 0, y1: 17 };
+  const b = profitLabelSpot(low, 20, { frame, h: 14 });
+  assert.equal(b.pos, 'right');
+  assert.equal(b.box.x0, 40 + SEG_LABEL_GAP);
+  assert.equal((b.box.y0 + b.box.y1) / 2, 8.5);
+  // 3. 右邊碰到隔壁長條 → 左邊
+  const nextBar = { x0: 50, x1: 90, y0: -40, y1: 60 };
+  const c = profitLabelSpot(low, 20, { frame, obstacles: [nextBar] });
+  assert.equal(c.pos, 'left');
+  assert.equal(c.box.x1, -SEG_LABEL_GAP);
+  // 4. 左右都放不下（左邊有長條、或超出圖框）→ 柱頂下一行
+  const prevBar = { x0: -50, x1: -10, y0: -40, y1: 60 };
+  assert.deepEqual(profitLabelSpot(low, 20, { frame, obstacles: [nextBar, prevBar] }), { pos: 'top', box: null });
+  assert.equal(profitLabelSpot(low, 20, { frame: { x0: -10, x1: 55, y0: -50, y1: 80 } }).pos, 'top');
+});
+
+// ---------- 第二節：四象限 ----------
+
+/** 手做 customerRisk 的結果（只放標題和排行用得到的欄位） */
+const quad = (list, watch = 0) => ({
+  baseEmpty: false, ok: true,
+  plotted: list.map(([key, quadrant, impact = 0, revenue = 1000]) => ({ key, quadrant, impact, revenue })),
+  counts: { priority: list.filter((p) => p[1] === 'priority').length, watch, maintain: 0, monitor: 0 },
+});
+
+test('2-4 結論標題 Q1～Q8', () => {
+  const od = (...keys) => new Map(keys.map((k) => [k, 1000]));
+  const P = (k) => [k, 'priority'];
+  const cases = [
+    [quad([P('k1'), P('k2'), P('k3')]), od('k2'), 'Q1', '優先處理 3 家，其中 1 家同時有逾期帳款'],
+    [quad([P('k1'), P('k2')]), od('k1', 'k2'), 'Q2', '優先處理 2 家，全部同時有逾期帳款'],
+    [quad([P('k1'), P('k2')]), od('k9'), 'Q3', '優先處理 2 家，都沒有逾期帳款'],
+    [quad([P('k1'), ['k2', 'watch']], 1), od('k1'), 'Q4', '優先處理 1 家，而且同時有逾期帳款'],
+    [quad([P('k1')]), od(), 'Q5', '優先處理 1 家，這家沒有逾期帳款'],
+    [quad([['k1', 'watch'], ['k2', 'watch']], 2), od('k1'), 'Q6', '這個月沒有優先處理的客戶，觀察改善 2 家'],
+    [quad([['k1', 'maintain']]), od('k1'), 'Q7', '這個月沒有客戶的毛利率比前期掉 5 點以上'],
+  ];
+  for (const [q, o, id, text] of cases) {
+    const h = riskHeadline(q, o);
+    assert.equal(h.id, id);
+    assert.equal(h.text, text);
+  }
+  // Q8：不畫圖（可比較客戶少於 4 家、基準月無交易）→ 原名稱
+  assert.deepEqual(riskHeadline({ ...quad([P('k1')]), ok: false }, od()), { id: 'Q8', text: '客戶獲利風險四象限', N: 0, M: 0, K: 0 });
+  assert.equal(riskHeadline({ baseEmpty: true, plotted: [], ok: false }, od()).id, 'Q8');
+  // 門檻取設定
+  assert.equal(riskHeadline(quad([]), od(), 3).text, '這個月沒有客戶的毛利率比前期掉 3 點以上');
+});
+
+test('2-2 逾期：直接用逾期帳款區塊的客戶小計', () => {
+  const m = riskOverdue({ overdue: [{ key: 'k1', amount: 2500 }, { key: 'k2', amount: 300 }] });
+  assert.deepEqual([...m], [['k1', 2500], ['k2', 300]]);
+});
+
+test('2-3 毛利少賺排行：影響金額 > 0、由大到小、同額依收入再依代號、最多 5 名、帶逾期金額', () => {
+  const q = quad([
+    ['kA', 'priority', 1500, 9000],
+    ['kB', 'watch', 900, 1000],
+    ['kC', 'maintain', 900, 5000],   // 同額：收入大的先
+    ['kD', 'monitor', 900, 5000],    // 同額同收入：代號小的先
+    ['kE', 'priority', 2000, 100],
+    ['kF', 'maintain', 0, 99999],    // 沒有少賺 → 不進排行
+    ['kG', 'monitor', 10, 100],      // 第 6 名 → 不顯示
+  ]);
+  const codes = { kA: 'C-AAAA', kB: 'C-BBBB', kC: 'C-ZZZZ', kD: 'C-MMMM', kE: 'C-EEEE', kG: 'C-GGGG' };
+  const r = riskRanking(q, new Map([['kC', 700]]), (k) => codes[k]);
+  assert.deepEqual(r.map((x) => x.key), ['kE', 'kA', 'kD', 'kC', 'kB']);
+  assert.deepEqual(r.find((x) => x.key === 'kC'), { key: 'kC', impact: 900, revenue: 5000, quadrant: 'maintain', overdue: 700, hasOverdue: true });
+  assert.equal(r.find((x) => x.key === 'kE').hasOverdue, false);
+  assert.deepEqual(riskRanking(quad([['kF', 'maintain', 0]]), new Map()), []);
+});

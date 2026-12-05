@@ -1,5 +1,5 @@
 // ============================================================
-// 月結報表的圖（月結報表圖表改版規格 v2.7）
+// 月結報表的圖（月結報表圖表改版規格 v2.7；全公司逐月改成 v3.0 兩張圖改版規格第一節）
 // ------------------------------------------------------------
 // 一律用 createElementNS 產生 SVG，不接外部圖表套件。
 // 使用者內容（客戶名稱、品名）只用 textContent 放進去，不用 innerHTML、不拼字串。
@@ -8,7 +8,9 @@
 
 import { MARGIN_ALERT } from '../config.js';
 import { roundHalfAway, fmtMoney, fmtPct, fmtPoints } from '../calc/util.js';
+import { monthOverMonth, momText, belowAverage, wanText } from '../calc/charts.js';
 import { el } from './dom.js';
+import { profitLabelSpot } from './labelPlace.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -41,120 +43,212 @@ export function fmtWan(revenue) {
 const pctText = (ratio) => fmtPct(ratio) ?? '';
 
 // ------------------------------------------------------------
-// 3-2 全公司逐月：上＝收入直條、下＝毛利率折線，共用同一條月份軸
+// v3.0 第一節 全公司逐月概況：一張「毛利＋成本」堆疊長條（取代收入直條＋毛利率折線）
 // ------------------------------------------------------------
+// - 長條總高＝收入；下段＝毛利（深色）、上段＝成本（淺色，加 1px 外框）；基準月兩段都加深。
+// - 毛利 < 0：0 線以上整段成本色（高＝收入），0 線以下紅色虧損段；收入 < 0：不分段，0 線以下灰色斜線紋。
+// - viewBox 寬度＝圖的實際寬度（1 單位＝1px），圖寬一變就重畫：「段高 ≥ 18px」「離長條 3px」都是真的 px。
+// ------------------------------------------------------------
+const MS_TOP = 36;   // 柱頂上方留兩行字（收入、放不下時的「毛利 x」）
+const MS_PLOT = 176; // 正負兩邊合起來的高度
+const MS_L = 44;
+const MS_R = 12;
+const LABEL_H = 14;
+
+/** 量字寬：圖已經在畫面上時用實際字型量（getComputedTextLength），量不到用估計值 */
+function measurer(host) {
+  return (text, cls) => {
+    if (host.isConnected) {
+      const t = svg('text', { class: cls, x: -999, y: -999 }, text);
+      host.append(t);
+      let w = 0;
+      try { w = t.getComputedTextLength(); } catch { w = 0; }
+      t.remove();
+      if (w > 0) return w;
+    }
+    return Array.from(text).reduce((s, ch) => s + (ch.codePointAt(0) >= 0x2000 ? 11.5 : 6.8), 0);
+  };
+}
+
 /**
  * @param {any[]} rows companyMonthly（最多 MONTHLY_CHART_MAX 個月）
- * @param {{ baseMonth: string, describedBy: string, revenueLabel: string, marginLabel: string, avgMargin: number|null, avgNegative?: boolean }} o
+ * @param {{ baseMonth: string, describedBy: string, label: string, avg: number|null, avgText: string, avgLegend: string, monthName: (m: string) => string }} o
+ *   avg：期間平均毛利率（和毛利率卡「期間平均」同一個值，null＝不適用）；avgText：滑過說明裡的「21.2%」；avgLegend：圖例那一項
  */
-export function monthlyCharts(rows, o) {
-  const W = 720;
-  const L = 46;
-  const R = 92;
-  const n = rows.length;
-  const slot = (W - L - R) / n;
-  const cx = (i) => r2(L + slot * (i + 0.5));
-  const barW = r2(Math.min(34, slot * 0.56));
+export function monthlyStack(rows, o) {
+  const mom = monthOverMonth(rows);
+  const hasLoss = rows.some((m) => m.rows && m.revenue >= 0 && m.profit < 0);
+  const hasNegRev = rows.some((m) => m.rows && m.revenue < 0);
+  const chart = svg('svg', { class: 'chart chart-stack', role: 'img', 'aria-label': o.label, 'aria-describedby': o.describedBy });
+  const sw = (cls) => el('span', { class: `lg-sw ${cls}`, 'aria-hidden': 'true' });
+  const legend = el('p', { class: 'chart-legend ms-legend' },
+    el('span', { class: 'lg' }, sw('lg-sw--profit'), '毛利'),
+    el('span', { class: 'lg' }, sw('lg-sw--cost'), '成本（基準月顏色較深）'),
+    hasLoss ? el('span', { class: 'lg' }, sw('lg-sw--loss'), '虧損（成本比收入高）') : null,
+    hasNegRev ? el('span', { class: 'lg' }, sw('lg-sw--negrev'), '收入為負') : null,
+    el('span', { class: 'lg lg-avg' }, o.avgLegend),
+    o.avg != null ? el('span', { class: 'lg' }, el('span', { class: 'lg-low' }, '紅字'), '＝毛利率低於期間平均') : null,
+    el('span', { class: 'lg' }, '▼▲＝比上月（點）'));
+  const wrap = el('div', { class: 'monthly-stack' }, legend, chart);
+  const measure = measurer(chart);
 
-  // ---------- 上圖：收入直條（y 軸從 0 開始） ----------
-  const revs = rows.filter((m) => m.rows).map((m) => m.revenue);
-  const hasNeg = revs.some((v) => v < 0);
-  const vmax = Math.max(0, ...revs);
-  const vmin = Math.min(0, ...revs);
-  const TOP = 22;
-  const plotH = 118;
-  const negRoom = hasNeg ? 34 : 0;
-  const posShare = vmax - vmin === 0 ? 1 : vmax / (vmax - vmin);
-  const H1 = TOP + plotH + negRoom + 8;
-  const y0 = r2(TOP + (hasNeg ? plotH * posShare : plotH));
-  const scale = vmax - vmin === 0 ? 0 : (hasNeg ? plotH : plotH) / (vmax - vmin);
-  const top = svg('svg', { class: 'chart chart-rev', viewBox: `0 0 ${W} ${H1}`, role: 'img', 'aria-label': o.revenueLabel, 'aria-describedby': o.describedBy });
-  top.append(
-    svg('text', { class: 'axis-unit', x: 4, y: 12, 'aria-hidden': 'true' }, '萬元'),
-    svg('line', { class: 'axis-zero', x1: L - 6, x2: W - R + 6, y1: y0, y2: y0, 'aria-hidden': 'true' }),
-    svg('text', { class: 'axis-tick', x: L - 10, y: y0 + 4, 'text-anchor': 'end', 'aria-hidden': 'true' }, '0'),
-  );
-  rows.forEach((m, i) => {
-    const x = cx(i);
-    const isBase = m.month === o.baseMonth;
-    if (!m.rows) {
-      top.append(svg('text', { class: 'bar-none', x, y: y0 - 8, 'text-anchor': 'middle' }, '無交易'));
-      return;
-    }
-    const hgt = Math.max(1, Math.abs(m.revenue) * scale);
-    const neg = m.revenue < 0;
-    top.append(svg('rect', { class: `bar${isBase ? ' is-base' : ''}${neg ? ' is-neg' : ''}`, x: r2(x - barW / 2), y: r2(neg ? y0 : y0 - hgt), width: barW, height: r2(hgt), rx: 2 }));
-    if (neg) {
-      top.append(
-        svg('text', { class: 'bar-val is-neg', x, y: r2(y0 + hgt + 13), 'text-anchor': 'middle' }, fmtWan(m.revenue)),
-        svg('text', { class: 'bar-note is-neg', x, y: r2(y0 + hgt + 26), 'text-anchor': 'middle' }, '收入為負'),
-      );
-    } else {
-      top.append(svg('text', { class: `bar-val${isBase ? ' is-base' : ''}`, x, y: r2(y0 - hgt - 6), 'text-anchor': 'middle' }, fmtWan(m.revenue)));
-    }
-  });
-
-  // ---------- 下圖：毛利率折線（包含 0 與期間平均，再涵蓋所有點） ----------
-  // 虛線＝期間平均毛利率（o.avgMargin，和毛利率卡「期間平均」同一個值）；本人指示拿掉 10% 偏低門檻線
-  const avg = o.avgMargin == null ? null : o.avgMargin * 100;
-  const pts = rows.map((m) => (m.rows && m.margin != null && !m.negative ? m.margin * 100 : null));
-  const vals = pts.filter((v) => v != null);
-  const refs = avg == null ? [0] : [0, avg];
-  let lo = Math.min(...refs, ...vals);
-  let hi = Math.max(...refs, ...vals);
-  const padY = (hi - lo) * 0.12 || 5;
-  lo -= padY; hi += padY;
-  const T2 = 18;
-  const P2 = 104;
-  const H2 = T2 + P2 + 44;
-  const y = (v) => r2(T2 + P2 - ((v - lo) / (hi - lo)) * P2);
-  const bot = svg('svg', { class: 'chart chart-margin', viewBox: `0 0 ${W} ${H2}`, role: 'img', 'aria-label': o.marginLabel, 'aria-describedby': o.describedBy });
-  bot.append(
-    svg('text', { class: 'axis-unit', x: 4, y: 12, 'aria-hidden': 'true' }, '%'),
-    svg('line', { class: 'axis-zero', x1: L - 6, x2: W - R + 6, y1: y(0), y2: y(0), 'aria-hidden': 'true' }),
-    svg('text', { class: 'axis-tick', x: L - 10, y: y(0) + 4, 'text-anchor': 'end', 'aria-hidden': 'true' }, '0%'),
-  );
-  if (avg != null) {
-    bot.append(
-      svg('line', { class: 'avg-line', x1: L - 6, x2: W - R + 6, y1: y(avg), y2: y(avg) }),
-      svg('text', { class: 'avg-label', x: W - R + 10, y: y(avg) + 4 }, `期間平均 ${pctText(o.avgMargin)}`),
+  const draw = (W) => {
+    const n = rows.length;
+    const slot = (W - MS_L - MS_R) / n;
+    const cx = (i) => MS_L + slot * (i + 0.5);
+    const barW = r2(Math.max(8, Math.min(46, slot * 0.56)));
+    // 正的高度（收入）與 0 線下的長度（虧損、負收入），同一個比例尺
+    const up = rows.map((m) => (m.rows && m.revenue > 0 ? Math.max(m.revenue, m.profit) : 0));
+    const down = rows.map((m) => {
+      if (!m.rows) return 0;
+      if (m.revenue < 0) return -m.revenue;
+      return m.profit < 0 ? -m.profit : 0;
+    });
+    const vmax = Math.max(0, ...up); const vneg = Math.max(0, ...down);
+    const scale = vmax + vneg > 0 ? MS_PLOT / (vmax + vneg) : 0;
+    const y0 = r2(MS_TOP + vmax * scale);
+    const plotBot = r2(y0 + vneg * scale + (vneg > 0 ? 18 : 0));
+    const AX = plotBot + 16;
+    const anyYear = rows.some((m, i) => i === 0 || m.month.endsWith('-01'));
+    const H = r2(AX + 32 + (anyYear ? 26 : 14));
+    chart.setAttribute('viewBox', `0 0 ${r2(W)} ${H}`);
+    chart.replaceChildren(
+      svg('defs', {}, svg('pattern', { id: 'ms-hatch', patternUnits: 'userSpaceOnUse', width: 6, height: 6, patternTransform: 'rotate(45)' },
+        svg('rect', { class: 'ms-hatch-bg', width: 6, height: 6 }), svg('line', { class: 'ms-hatch-line', x1: 0, y1: 0, x2: 0, y2: 6 }))),
+      svg('text', { class: 'axis-unit', x: 4, y: 12, 'aria-hidden': 'true' }, '萬元'),
     );
-    // 第十六輪 b：期間合計收入為負時照畫，標籤第二行加「（僅供參考）」（右側只有 92px，放不下一行）
-    if (o.avgNegative) bot.append(svg('text', { class: 'avg-label', x: W - R + 10, y: y(avg) + 18 }, '（僅供參考）'));
-  }
-  // 第十六輪 d：點上方的數字標籤（11px 字，基線在點上方 9px）和平均虛線太近時往上避開；上面沒空間就改放點下方
-  const valY = (v) => {
-    const yv = y(v) - 9;
-    if (avg == null) return yv;
-    const ya = y(avg);
-    if (ya < yv - 15 || ya > yv + 6) return yv; // 字（含上下留白）約佔 yv−12～yv+3，上下再各留 3px
-    const up = ya - 6;
-    return up >= 11 ? up : y(v) + 17;
+    const bars = svg('g', { class: 'ms-bars' });
+    const labels = svg('g', { class: 'ms-labels', 'aria-hidden': 'true' });
+    chart.append(bars,
+      svg('line', { class: 'axis-zero', x1: MS_L - 6, x2: r2(W - MS_R), y1: y0, y2: y0, 'aria-hidden': 'true' }),
+      svg('text', { class: 'axis-tick', x: MS_L - 10, y: y0 + 4, 'text-anchor': 'end', 'aria-hidden': 'true' }, '0'),
+      labels);
+
+    const obstacles = []; // 所有長條、柱頂數字（毛利標籤不能碰到）
+    const segs = [];      // 要放數字的段
+    const tops = [];      // 柱頂收入數字
+    // 比上月的字放不放得下：最長的那句比柱寬（slot）寬，就全部縮成「▼1.2」
+    const momFull = mom.map((mm) => momText(mm));
+    const compact = momFull.some((t) => t && measure(t, 'ms-mom') > slot - 4);
+    rows.forEach((m, i) => {
+      const x = cx(i); const bx = r2(x - barW / 2);
+      const isBase = m.month === o.baseMonth;
+      const g = svg('g', { class: `ms-month${isBase ? ' is-base' : ''}`, 'data-month': m.month });
+      g.append(svg('title', {}, monthTitle(m, mom[i], o)));
+      bars.append(g);
+      const rect = (cls, y, h) => {
+        const b = { x0: bx, x1: bx + barW, y0: y, y1: y + h };
+        g.append(svg('rect', { class: cls, x: bx, y: r2(y), width: barW, height: r2(h) }));
+        obstacles.push(b);
+        return b;
+      };
+      const base = isBase ? ' is-base' : '';
+      if (!m.rows) return;
+      let topY = y0; let seg = null; let segKind = null;
+      if (m.revenue > 0 && m.profit >= 0) {
+        const ph = m.profit * scale; const ch = Math.max(0, m.cost) * scale;
+        seg = rect(`ms-profit${base}`, y0 - ph, ph);
+        rect(`ms-cost${base}`, y0 - ph - ch, ch);
+        topY = y0 - ph - ch; segKind = 'profit';
+      } else if (m.revenue > 0) {
+        rect(`ms-cost${base}`, y0 - m.revenue * scale, m.revenue * scale);
+        seg = rect('ms-loss', y0, -m.profit * scale);
+        topY = y0 - m.revenue * scale; segKind = 'loss';
+      } else if (m.revenue === 0) {
+        if (m.profit < 0) { seg = rect('ms-loss', y0, -m.profit * scale); segKind = 'loss'; }
+      } else {
+        rect('ms-negrev', y0, -m.revenue * scale);
+      }
+      if (m.revenue < 0) {
+        const t = fmtWanSigned(m.revenue);
+        const yb = y0 - m.revenue * scale + 13;
+        labels.append(svg('text', { class: 'ms-top is-neg', x: r2(x), y: r2(yb), 'text-anchor': 'middle' }, t));
+        const w = measure(t, 'ms-top');
+        obstacles.push({ x0: x - w / 2, x1: x + w / 2, y0: yb - 11, y1: yb + 3 });
+        return;
+      }
+      const t = m.revenue === 0 ? '0.0' : fmtWan(m.revenue);
+      tops.push({ i, x, topY, text: t, isBase });
+      const w = measure(t, 'ms-top');
+      obstacles.push({ x0: x - w / 2, x1: x + w / 2, y0: topY - 6 - 11, y1: topY - 6 + 3 });
+      segs.push({ i, x, seg, segKind, m, isBase });
+    });
+
+    // 毛利段（虧損段）的數字：段內 → 右 → 左 → 柱頂下一行（labelPlace.js profitLabelSpot）
+    const frame = { x0: 0, x1: W - 2, y0: 0, y1: plotBot };
+    const placed = [];
+    for (const s of segs) {
+      const txt = s.segKind === 'loss' ? `虧 ${wanText(-s.m.profit, '-')} 萬` : wanText(s.m.profit, '-');
+      const top = tops.find((tp) => tp.i === s.i);
+      if (!s.seg || s.seg.y1 - s.seg.y0 <= 0) { top.sub = s.segKind === 'loss' ? txt : `毛利 ${txt}`; top.subLoss = s.segKind === 'loss'; continue; }
+      const w = measure(txt, 'ms-seg');
+      const spot = profitLabelSpot(s.seg, w, { h: LABEL_H, frame, obstacles: [...obstacles, ...placed] }); // 放在長條外面時不會碰到自己那根
+      if (spot.pos === 'top') { top.sub = s.segKind === 'loss' ? txt : `毛利 ${txt}`; top.subLoss = s.segKind === 'loss'; continue; }
+      placed.push(spot.box);
+      const cls = `ms-seg ms-seg--${spot.pos}${s.segKind === 'loss' ? ' is-loss' : ''}`;
+      const xx = spot.pos === 'in' ? s.x : spot.box.x0;
+      labels.append(svg('text', { class: cls, x: r2(xx), y: r2((spot.box.y0 + spot.box.y1) / 2 + 4), 'text-anchor': spot.pos === 'in' ? 'middle' : 'start', 'data-pos': spot.pos, 'data-month': s.m.month }, txt));
+    }
+    // 柱頂：收入；毛利放不下時收入往上一行，下一行寫「毛利 83.0」（小一級字）
+    for (const tp of tops) {
+      const y = tp.sub ? tp.topY - 19 : tp.topY - 6;
+      labels.append(svg('text', { class: `ms-top${tp.isBase ? ' is-base' : ''}`, x: r2(tp.x), y: r2(y), 'text-anchor': 'middle', 'data-month': rows[tp.i].month }, tp.text));
+      if (tp.sub) labels.append(svg('text', { class: `ms-sub${tp.subLoss ? ' is-loss' : ''}`, x: r2(tp.x), y: r2(tp.topY - 6), 'text-anchor': 'middle', 'data-pos': 'top', 'data-month': rows[tp.i].month }, tp.sub));
+    }
+
+    // 月份下方：月份、毛利率（低於期間平均紅字加粗）、比上月
+    const axis = svg('g', { class: 'ms-axis', 'aria-hidden': 'true' });
+    chart.append(axis);
+    rows.forEach((m, i) => {
+      const x = r2(cx(i)); const isBase = m.month === o.baseMonth; const mm = mom[i];
+      axis.append(svg('text', { class: `axis-month${isBase ? ' is-base' : ''}`, x, y: AX, 'text-anchor': 'middle' }, monthShort(m.month)));
+      let mar; let marCls = 'ms-mar';
+      if (!m.rows) { mar = '無交易'; marCls += ' is-none'; } else if (m.margin == null) { mar = '不適用'; marCls += ' is-none'; } else {
+        mar = pctText(m.margin);
+        if (o.avg != null && belowAverage(m.margin, o.avg)) marCls += ' is-low';
+      }
+      axis.append(svg('text', { class: marCls, x, y: AX + 15, 'text-anchor': 'middle', 'data-month': m.month }, mar));
+      let third = null; let thirdCls = 'ms-mom';
+      if (m.rows && m.negative) { third = '僅供參考'; thirdCls += ' is-ref'; } else if (mm.kind === 'ok' || mm.kind === 'prevNone') {
+        third = mm.kind === 'prevNone' && compact ? '不能比較' : momText(mm, compact);
+        if (mm.kind === 'ok' && mm.tone) thirdCls += ` is-${mm.tone}`;
+      }
+      if (third) axis.append(svg('text', { class: thirdCls, x, y: AX + 29, 'text-anchor': 'middle', 'data-month': m.month }, third));
+      if (i === 0 || m.month.endsWith('-01')) axis.append(svg('text', { class: 'axis-year', x, y: AX + 42, 'text-anchor': 'middle' }, m.month.slice(0, 4)));
+    });
   };
-  let seg = [];
-  const flush = () => { if (seg.length > 1) bot.append(svg('polyline', { class: 'mline', points: seg.map((p) => p.join(',')).join(' ') })); seg = []; };
-  pts.forEach((v, i) => { if (v == null) flush(); else seg.push([cx(i), y(v)]); });
-  flush();
-  rows.forEach((m, i) => {
-    const x = cx(i);
-    const isBase = m.month === o.baseMonth;
-    const v = pts[i];
-    if (v != null) {
-      bot.append(
-        svg('circle', { class: `mdot${isBase ? ' is-base' : ''}`, cx: x, cy: y(v), r: isBase ? 5 : 3.5 }),
-        svg('text', { class: `mval${isBase ? ' is-base' : ''}`, x, y: r2(valY(v)), 'text-anchor': 'middle' }, pctText(m.margin)),
-      );
-    }
-    // 月份軸只在下圖出一次；跨年時一月和第一個月加年份
-    const yr = i === 0 || m.month.endsWith('-01') ? m.month.slice(0, 4) : null;
-    bot.append(svg('text', { class: `axis-month${isBase ? ' is-base' : ''}`, x, y: T2 + P2 + 18, 'text-anchor': 'middle' }, monthShort(m.month)));
-    if (yr) bot.append(svg('text', { class: 'axis-year', x, y: T2 + P2 + 31, 'text-anchor': 'middle', 'aria-hidden': 'true' }, yr));
-    if (v == null) {
-      const note = !m.rows ? '無交易' : m.margin == null ? '不適用' : '僅供參考';
-      bot.append(svg('text', { class: 'axis-note', x, y: T2 + P2 + (yr ? 43 : 31), 'text-anchor': 'middle' }, note));
-    }
-  });
-  return el('div', { class: 'monthly-charts' }, top, bot);
+
+  let drawnW = 0;
+  draw(720);
+  if (typeof ResizeObserver !== 'undefined') {
+    let pending = false;
+    new ResizeObserver(() => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => {
+        pending = false;
+        const w = Math.round(wrap.getBoundingClientRect().width);
+        if (w > 0 && w !== drawnW) { drawnW = w; draw(w); }
+      });
+    }).observe(wrap);
+  }
+  return wrap;
+}
+
+/** 收入為負的柱頂數字（萬元，負號照全頁一致用「-」） */
+const fmtWanSigned = (v) => fmtWan(v);
+
+/** 每根長條的滑過說明（1-7） */
+function monthTitle(m, mm, o) {
+  const mo = o.monthName(m.month);
+  if (!m.rows) return `${mo}：無交易`;
+  const parts = [`${mo}：收入 ${fmtMoney(m.revenue)} 元＝成本 ${fmtMoney(m.cost)} 元＋毛利 ${fmtMoney(m.profit)} 元`];
+  if (m.margin == null) return `${parts[0]}；毛利率不適用（收入為 0）`;
+  let tail = `毛利率 ${pctText(m.margin)}`;
+  if (m.negative) tail += '（收入為負，僅供參考）';
+  else if (mm.kind === 'ok' || mm.kind === 'prevNone') tail += `，${momText(mm)}`;
+  const low = o.avg != null && belowAverage(m.margin, o.avg) ? `；低於期間平均 ${o.avgText}` : '';
+  return `${parts[0]}；${tail}${low}`;
 }
 
 // ------------------------------------------------------------

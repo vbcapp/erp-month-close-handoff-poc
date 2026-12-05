@@ -90,6 +90,10 @@ export const LOSS_RANK_TOP = 10;
 
 /** A 四象限：除了「優先處理」以外，影響金額前幾名也要標名稱 */
 export const RISK_LABEL_TOP = 5;
+/** v3.0 2-1：四象限所有點的半徑（px，不再依影響金額縮放） */
+export const RISK_DOT_R = 6;
+/** v3.0 2-3：右側「毛利少賺多少」排行列幾名 */
+export const RISK_RANK_TOP = 5;
 /** B 熱力圖五級的分界（百分點，和起點月比、依顯示值）：±1 內穩定、−1～−3 輕度、−3～−7 明顯、−7 以下嚴重 */
 export const HEAT_STEPS = [1, 3, 7];
 

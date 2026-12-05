@@ -1,4 +1,4 @@
-// 進階洞察補充規格 v2.8：毛利拆解、同品項價差、流失與晚付、客戶四象限、業務員視角。資料全部是明顯虛構的測試值。
+// 進階洞察補充規格 v2.8（v3.0 移除客戶健康四象限）：毛利拆解、同品項價差、流失與晚付、業務員視角。資料全部是明顯虛構的測試值。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -7,7 +7,7 @@ import { cleanRows } from '../src/calc/clean.js';
 import { buildReport } from '../src/calc/report.js';
 import { buildCompare } from '../src/calc/charts.js';
 import {
-  marginBridge, priceSpread, churnAndLate, customerQuadrants, salesReps, lateDays, lateTrend, median, repOf, NO_REP, isSale, quadAxis,
+  marginBridge, priceSpread, churnAndLate, salesReps, lateDays, lateTrend, median, repOf, NO_REP, isSale, quadAxis,
 } from '../src/calc/insights.js';
 import { COLUMNS, PRICE_GAP_ALERT, PRICE_GAP_TOP, LATE_TREND_MONTHS, LATE_TREND_MIN_DAYS, INSIGHT_TOP_DRIVERS } from '../src/config.js';
 
@@ -220,41 +220,7 @@ test('3b 依到期月、依金額加權；越付越晚＝最近 3 個有資料�
   assert.equal(lateTrend(s(5, 30)).judged, false);
 });
 
-test('4 號：中位數、全公司近 3 個月毛利率當分界；落在線上算右邊／上面；收入 ≤ 0 不畫；少於 4 家不分象限', () => {
-  assert.equal(median([3, 1, 2]), 2);
-  assert.equal(median([4, 1, 3, 2]), 2.5);
-  const { c, r } = run([
-    line('2026/06/01', 1, 100, 95),                       // A：收入 100、5%
-    line('2026/06/02', 1, 200, 100, { taxId: TAX_B }),    // B：200、50%
-    line('2026/05/03', 1, 300, 290, { taxId: TAX_C }),    // C：300（＝中位數）、3.3%
-    line('2026/04/04', 1, 400, 100, { taxId: TAX_D }),    // D：400、75%
-    line('2026/06/05', 1, 500, 450, { taxId: TAX_E, dueDate: '2026/06/10', paidDate: '' }), // E：500、10%、逾期 500
-    line('2026/06/06', -1, 50, 30, { taxId: '11111111' }), // 收入為負
-    line('2026/03/01', 1, 9999, 1, { taxId: TAX_B }),     // 3 月不在近 3 個月
-  ]);
-  const q = customerQuadrants(c, r);
-  assert.equal(q.ok, true);
-  assert.equal(q.medianRevenue, 300);
-  const R = 100 + 200 + 300 + 400 + 500 - 50;
-  const C = 95 + 100 + 290 + 100 + 450 - 30;
-  assert.ok(close6(q.companyMargin, (R - C) / R));
-  const at = (k) => q.plotted.find((x) => x.key === k).quadrant;
-  assert.equal(at('01234567'), 'BL');
-  assert.equal(at(TAX_B), 'TL');
-  assert.equal(at(TAX_C), 'BR');   // 剛好在中位數 → 右邊
-  assert.equal(at(TAX_D), 'TR');
-  assert.equal(at(TAX_E), 'BR');
-  assert.deepEqual(q.counts, { TR: 1, BR: 2, TL: 1, BL: 1 });
-  assert.deepEqual(q.bigLoss.map((x) => x.key), [TAX_E, TAX_C]);
-  assert.equal(q.plotted.find((x) => x.key === TAX_E).overdue, 500);
-  assert.deepEqual(q.excluded.map((x) => x.key), ['11111111']);
-
-  const few = customerQuadrants(...Object.values(run([line('2026/06/01', 1, 100, 1), line('2026/06/01', 1, 100, 1, { taxId: TAX_B })])));
-  assert.equal(few.ok, false);
-  assert.equal(few.reason, 'tooFew');
-});
-
-test('5 號：依每一列的業務員加總；各業務員相加＝全公司本月收入、低於成本明細列數、逾期合計', () => {
+test('4 號（原 5 號業務員視角）：依每一列的業務員加總；各業務員相加＝全公司本月收入、低於成本明細列數、逾期合計', () => {
   const { c, r } = run([
     line('2026/04/10', 10, 10, 6, { salesRep: '業務甲' }),
     line('2026/06/10', 10, 10, 6, { salesRep: '業務甲' }),
@@ -318,7 +284,7 @@ test('交接包程式不引用進階洞察的計算（第零節：只在本機�
   }
 });
 
-test('4 號橫軸（小修 #23）：依實際收入範圍兩端各留 0.1；刻度 10 的次方 → 1-2-5 → 實際金額', () => {
+test('客戶獲利風險四象限的橫軸（小修 #23，原 4 號移除後沿用）：依實際收入範圍兩端各留 0.1；刻度 10 的次方 → 1-2-5 → 實際金額', () => {
   const wide = quadAxis(3000, 2_500_000);
   assert.ok(close6(wide.lo, Math.log10(3000) - 0.1));
   assert.ok(close6(wide.hi, Math.log10(2_500_000) + 0.1));

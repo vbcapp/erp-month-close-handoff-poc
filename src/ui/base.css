@@ -736,8 +736,8 @@ html.drawer-open { overflow: hidden; }
 .rk-split { stroke: var(--ink-2); stroke-width: 1.2; stroke-dasharray: 5 4; }
 .chart .rk-zero-note { font-family: var(--font-ui); font-size: 11px; fill: var(--c-muted-ink); }
 .chart .rk-name { font-family: var(--font-ui); font-size: 11px; fill: var(--ink); paint-order: stroke; stroke: rgba(255, 255, 255, .85); stroke-width: 3px; stroke-linejoin: round; }
-.qd-pt.rk-pt { border-color: var(--c-muted); background: var(--surface); }
-.qd-pt.rk-pt.is-drop { border-color: var(--c-base); background: color-mix(in srgb, var(--c-base) 45%, transparent); }
+.qd-pt.rk-pt { border: 1.5px solid var(--c-base); background: var(--surface); } /* v3.0 2-1：沒有逾期＝空心 */
+.qd-pt.rk-pt.is-od { border: 1px solid #fff; background: var(--c-overdue); }      /* 有逾期＝實心橘、白框 */
 .rk-pt .qd-tip { white-space: normal; width: max-content; max-width: 320px; line-height: 1.5; text-align: left; z-index: 6; }
 .rk-clip { color: var(--ink); font-weight: 600; }
 .lg-dot--base-fill { background: color-mix(in srgb, var(--c-base) 45%, transparent); border: 1.5px solid var(--c-base); }
@@ -805,7 +805,7 @@ td.rk-drop.is-up-q { color: var(--bad); font-weight: 600; }
 @media (max-width: 767px) {
   .kpi { container-type: inline-size; }
   .spark { width: 100%; max-width: 120px; height: auto; }
-  .monthly-charts, .chart-note { display: none; } /* 逐月圖在手機上不畫，表格直接展開 */
+  .monthly-charts, .monthly-stack, .chart-note { display: none; } /* 逐月圖在手機上不畫，表格直接展開 */
   .db-head > span:first-child, .db-head > span:last-child { display: none; }
   .db-head, .db-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .db-row { padding: 8px 4px; }
@@ -881,3 +881,67 @@ td.rk-drop.is-up-q { color: var(--bad); font-weight: 600; }
 @media print {
   .bar, .steps, .foot, .dropzone, .restore-in, .term-actions { display: none !important; }
 }
+
+/* ============================================================
+   v3.0 兩張圖改版規格
+   ============================================================ */
+/* 區塊標題改成一句結論；原本的區塊名稱縮成標題上方的眉標 */
+.blk-eyebrow { flex: 1 0 100%; margin: 0 0 -2px; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--c-muted-ink); }
+
+/* 第一節 全公司逐月概況：毛利＋成本堆疊長條 */
+.monthly-stack { width: 100%; }
+.chart-stack { overflow: visible; }
+.ms-profit { fill: var(--c-profit); }
+.ms-profit.is-base { fill: var(--c-profit-base); }
+.ms-cost { fill: var(--c-cost); stroke: var(--c-muted); stroke-width: 1; }
+.ms-cost.is-base { fill: var(--c-cost-base); }
+.ms-loss { fill: var(--c-bad); }
+.ms-negrev { fill: url(#ms-hatch); stroke: var(--c-muted); stroke-width: 1; }
+.ms-hatch-bg { fill: var(--surface); }
+.ms-hatch-line { stroke: var(--c-muted); stroke-width: 2.5; }
+.chart .ms-top { fill: var(--ink-2); font-size: 11.5px; }
+.chart .ms-top.is-base { fill: var(--ink); font-weight: 600; }
+.chart .ms-top.is-neg { fill: var(--c-bad); }
+.chart .ms-seg { fill: var(--ink-2); font-size: 11px; }
+.chart .ms-seg--in { fill: #fff; }
+.chart .ms-seg.is-loss:not(.ms-seg--in) { fill: var(--c-bad); font-family: var(--font-ui); }
+.chart .ms-seg.is-loss.ms-seg--in { font-family: var(--font-ui); }
+.chart .ms-sub { fill: var(--ink-2); font-size: 10px; font-family: var(--font-ui); }
+.chart .ms-sub.is-loss { fill: var(--c-bad); }
+.chart .ms-mar { fill: var(--ink-2); font-size: 11px; }
+.chart .ms-mar.is-low { fill: var(--c-bad); font-weight: 700; }
+.chart .ms-mar.is-none { fill: var(--c-muted-ink); font-family: var(--font-ui); }
+.chart .ms-mom { fill: var(--c-muted-ink); font-family: var(--font-ui); font-size: 10.5px; }
+.chart .ms-mom.is-bad { fill: var(--c-bad); }
+.chart .ms-mom.is-warn { fill: var(--c-warn-ink); }
+.lg-sw { display: inline-block; width: 12px; height: 10px; margin-right: 5px; vertical-align: -1px; }
+.lg-sw--profit { background: var(--c-profit); }
+.lg-sw--cost { background: var(--c-cost); box-shadow: inset 0 0 0 1px var(--c-muted); }
+.lg-sw--loss { background: var(--c-bad); }
+.lg-sw--negrev { background: repeating-linear-gradient(45deg, var(--c-muted) 0 2px, var(--surface) 2px 5px); box-shadow: inset 0 0 0 1px var(--c-muted); }
+.lg-low { color: var(--c-bad); font-weight: 700; }
+.lg-avg { color: var(--ink); }
+
+/* 第二節 客戶獲利風險四象限：點一樣大、顏色＝有沒有逾期；右側「毛利少賺多少」排行（報表區內容寬 < 900px 放到圖下方） */
+.lg-dot--od { background: var(--c-overdue); }
+.lg-dot--no-od { background: var(--surface); border: 1.5px solid var(--c-base); }
+.rk-host { container-type: inline-size; }
+.rk-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 20px; }
+@container (min-width: 900px) {
+  .rk-layout { grid-template-columns: minmax(0, 1fr) 260px; align-items: start; }
+}
+.rk-rank { font-size: 13px; min-width: 0; }
+.rk-rank-h { margin: 0; font-weight: 600; color: var(--ink); }
+.rk-rank-sub { margin: 2px 0 8px; font-size: 12px; line-height: 1.5; color: var(--c-muted-ink); }
+.rk-rank-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.rk-rank-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: "no who amt" ". bar bar"; align-items: center; gap: 3px 6px; width: 100%; padding: 6px 6px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.rk-rank-row:hover, .rk-rank-row:focus-visible { background: var(--row-hover); outline: 2px solid var(--focus); outline-offset: -2px; }
+.rk-rank-row:not(:focus-visible) { outline: none; }
+.rk-rank-no { grid-area: no; color: var(--c-muted-ink); font-size: 12px; }
+.rk-rank-who { grid-area: who; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rk-rank-od { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 3px; font-size: 11px; line-height: 1.5; color: #fff; background: var(--c-overdue); vertical-align: 1px; }
+.rk-rank-amt { grid-area: amt; font-family: var(--font-num); font-size: 12.5px; white-space: nowrap; }
+.rk-rank-bar { grid-area: bar; display: block; height: 8px; border-radius: 2px; background: var(--track); overflow: hidden; }
+.rk-rank-fill { display: block; height: 100%; width: var(--w); background: var(--c-muted); }
+.rk-rank-row.is-od .rk-rank-fill { background: var(--c-overdue); }
+.rk-rank-none { margin: 0; font-size: 13px; color: var(--c-muted-ink); }

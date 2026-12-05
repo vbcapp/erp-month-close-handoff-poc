@@ -197,3 +197,126 @@ export function monthlyChartRows(report, max = MONTHLY_CHART_MAX) {
   const rows = report.companyMonthly;
   return { rows: rows.slice(-max), clipped: rows.length > max };
 }
+
+// ============================================================
+// v3.0 兩張圖改版規格 第一節：全公司逐月概況（毛利＋成本堆疊長條）要用的數字
+// 全部用 companyMonthly（收入、成本、毛利、毛利率）與期間合計毛利率組出來，不另算。
+// ============================================================
+
+/** 萬元小數 1 位（收入 ÷ 10,000，四捨五入照計算規格第八節）；句子裡的負號用「−」（U+2212） */
+export function wanText(v, minus = '−') {
+  const s = roundHalfAway(v / 10000, 1).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return s.startsWith('-') ? `${minus}${s.slice(1)}` : s;
+}
+
+/**
+ * 1-4 第 3 行「比上月」：每個月和前一個月（rows 裡的前一個）的毛利率差（點）。
+ * kind：'first' 圖上第一個月（不寫）、'none' 本月無交易、'na' 本月收入＝0（月份下方寫不適用）、
+ *       'negSelf' 本月收入為負（不寫比上月）、'prevNone' 上個月無交易或不適用、'ok'。
+ * tone 依四捨五入後的顯示值：▼ 5.0 點以上 'bad'、▼ 0.1～4.9 'warn'、▲ 和 0.0 null。
+ * ref：上個月收入為負（照算，加「（僅供參考）」）。
+ */
+export function monthOverMonth(rows, dropPoints = MARGIN_ALERT.dropPoints) {
+  return rows.map((m, i) => {
+    if (i === 0) return { kind: 'first' };
+    if (!m.rows) return { kind: 'none' };
+    if (m.margin == null) return { kind: 'na' };
+    if (m.negative) return { kind: 'negSelf' };
+    const p = rows[i - 1];
+    if (!p.rows || p.margin == null) return { kind: 'prevNone' };
+    const value = (m.margin - p.margin) * 100;
+    const shown = roundHalfAway(value, 1);
+    const tone = shown <= -dropPoints ? 'bad' : shown < 0 ? 'warn' : null;
+    return { kind: 'ok', value, shown, tone, ref: !!p.negative };
+  });
+}
+
+/** 比上月的文字：「比上月 ▼ 1.2 點」「比上月 ▲ 0.8 點」「比上月 0.0 點」；compact 時縮成「▼1.2」 */
+export function momText(mm, compact = false) {
+  if (mm.kind === 'prevNone') return '上月不能比較';
+  if (mm.kind !== 'ok') return null;
+  const v = mm.shown;
+  const ref = mm.ref ? '（僅供參考）' : '';
+  if (compact) return `${v < 0 ? '▼' : v > 0 ? '▲' : ''}${Math.abs(v).toFixed(1)}`;
+  return `比上月 ${v < 0 ? '▼ ' : v > 0 ? '▲ ' : ''}${Math.abs(v).toFixed(1)} 點${ref}`;
+}
+
+/** 1-4：毛利率低於期間平均（兩邊都用四捨五入到小數 1 位的顯示值比；相等不算低於） */
+export function belowAverage(margin, avg) {
+  if (margin == null || avg == null) return false;
+  return roundHalfAway(margin * 100, 1) < roundHalfAway(avg * 100, 1);
+}
+
+/** 1-6 結論標題的句型（句型編號 → 字串樣板）。{S}、{B} 是月份；{X}{Y}{a}{b} 萬元；{g}＝|gr|、{r}＝|rr|、{rs}＝帶正負號的 rr */
+export const MONTHLY_HEADLINES = {
+  T1: '只有 {B} 1 個月的資料：收入 {X} 萬、毛利 {Y} 萬（毛利率 {Z}）',
+  T2: '{B}沒有交易，沒辦法和 {S}比較',
+  T3: '{S}收入是 0，沒辦法算變化百分比；{B}收入 {X} 萬、毛利 {Y} 萬',
+  T4: '{S}收入是負的，沒辦法算變化百分比；{B}收入 {X} 萬、毛利 {Y} 萬',
+  T5: '{B}收入是{Bstate}，毛利 {Y} 萬，沒辦法和 {S}比百分比',
+  T6: '毛利從 {S}的 {a} 萬變成 {B}的 {b} 萬；{revPart}',
+  T7: '毛利比 {S}少 {g}%，掉得比收入（{rs}%）還快',
+  T8: '毛利比 {S}少 {g}%，掉得比收入（{rs}%）慢',
+  T9: '毛利和收入都比 {S}少 {g}%',
+  T10: '收入和 {S}差不多，毛利卻少 {g}%',
+  T11: '收入比 {S}多 {r}%，毛利卻少 {g}%',
+  T12: '毛利和收入都和 {S}差不多',
+  T13: '毛利和 {S}差不多，收入（{rs}%）',
+  T14: '收入比 {S}少 {r}%，毛利卻多 {g}%',
+  T15: '收入和 {S}差不多，毛利多 {g}%',
+  T16: '毛利比 {S}多 {g}%，成長得比收入（{rs}%）還快',
+  T17: '毛利比 {S}多 {g}%，但成長得比收入（{rs}%）慢',
+  T18: '毛利和收入都比 {S}多 {g}%',
+};
+/** T6～T18 基準月毛利 < 0 時接在句尾 */
+export const MONTHLY_HEADLINE_NEG_TAIL = '，{B}毛利已經是負的（{b} 萬）';
+
+const fillT = (tpl, v) => tpl.replace(/\{(\w+)\}/g, (_, k) => (v[k] ?? `{${k}}`));
+const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : '0');
+/** 月份寫法照 v2.7 1-4：和基準月同年只寫月；跨年寫「2025 年 12 月」 */
+const monthText = (m, baseMonth) => monthsLabel([m], baseMonth);
+
+/**
+ * 1-6 結論標題：S＝圖上第一個有交易的月份、B＝基準月；rr、gr 四捨五入到整數 %（0.5 往遠離 0 的方向進位），
+ * 句子裡的比較一律用四捨五入後的整數。依 T1～T18 的順序判斷，第一個符合的就用。
+ * @param {any[]} chartRows 圖上畫的月份（companyMonthly 最近 MONTHLY_CHART_MAX 個）
+ * @param {any[]} allRows companyMonthly（判斷「期間只有 1 個月」）
+ * @param {string} baseMonth
+ * @returns {{ id: string, text: string, S: string|null, B: string, rr: number|null, gr: number|null }}
+ */
+export function monthlyHeadline(chartRows, allRows, baseMonth) {
+  const Bm = allRows[allRows.length - 1];
+  const Sm = chartRows.find((m) => m.rows) ?? chartRows[0];
+  const B = monthText(Bm.month, baseMonth);
+  const S = Sm ? monthText(Sm.month, baseMonth) : B;
+  const v = { S, B, X: wanText(Bm.revenue), Y: wanText(Bm.profit), a: Sm ? wanText(Sm.profit) : '', b: wanText(Bm.profit) };
+  const out = (id, extra = {}, tail = false) => {
+    let text = fillT(MONTHLY_HEADLINES[id], { ...v, ...extra });
+    if (tail && Bm.profit < 0) text += fillT(MONTHLY_HEADLINE_NEG_TAIL, v);
+    return { id, text, S: Sm ? Sm.month : null, B: Bm.month, rr: extra.rr ?? null, gr: extra.gr ?? null };
+  };
+  if (Bm.rows && ((Sm && Sm.month === Bm.month) || allRows.length === 1)) {
+    const Z = Bm.margin == null ? '不適用' : `${fmtPctPlain(Bm.margin)}${Bm.negative ? '，僅供參考' : ''}`;
+    return out('T1', { Z });
+  }
+  if (!Bm.rows) return out('T2');
+  if (Sm.revenue === 0) return out('T3');
+  if (Sm.revenue < 0) return out('T4');
+  if (Bm.revenue <= 0) return out('T5', { Bstate: Bm.revenue === 0 ? ' 0' : '負的' });
+  const rr = roundHalfAway(((Bm.revenue - Sm.revenue) / Sm.revenue) * 100, 0);
+  const rv = { rr, r: String(Math.abs(rr)), rs: signed(rr) };
+  if (Sm.profit <= 0) {
+    const revPart = rr === 0 ? `收入和 ${S}差不多` : `收入比 ${S}${rr > 0 ? '多' : '少'} ${Math.abs(rr)}%`;
+    return out('T6', { ...rv, revPart }, true);
+  }
+  const gr = roundHalfAway(((Bm.profit - Sm.profit) / Sm.profit) * 100, 0);
+  const x = { ...rv, gr, g: String(Math.abs(gr)) };
+  let id;
+  if (gr < 0) id = rr < 0 ? (gr < rr ? 'T7' : gr > rr ? 'T8' : 'T9') : rr === 0 ? 'T10' : 'T11';
+  else if (gr === 0) id = rr === 0 ? 'T12' : 'T13';
+  else id = rr < 0 ? 'T14' : rr === 0 ? 'T15' : gr > rr ? 'T16' : gr < rr ? 'T17' : 'T18';
+  return out(id, x, true);
+}
+
+/** 毛利率 % 文字（和 util.fmtPct 同一套四捨五入） */
+const fmtPctPlain = (ratio) => `${roundHalfAway(ratio * 100, 1).toFixed(1)}%`;

@@ -37,6 +37,12 @@
   --c-muted-ink: #5f6b78;       /* 圖內灰字（對白底 5.4）；--c-muted、--ink-3 只畫點、條、線 */
   --c-muted: #808b97;           /* 前期、非基準月 */
   --c-base: #26323e;            /* 基準月、毛利率折線 */
+  /* v3.0 兩張圖改版規格第四節 */
+  --c-profit: #5f6b78;          /* 全公司逐月：毛利段（白字對比 5.4） */
+  --c-profit-base: var(--c-base); /* 基準月的毛利段（加深，#26323e） */
+  --c-cost: #dfe3e8;            /* 成本段（淺，加 1px 外框） */
+  --c-cost-base: #b9c1ca;       /* 基準月的成本段 */
+  --c-overdue: #B4531A;         /* 四象限：有逾期帳款的點、排行長條（對白底 5.0） */
   --row-hover: #f3f6f9;
   --row-hover-solid: #f3f6f9;
   --base-col: rgba(224, 86, 10, .05);

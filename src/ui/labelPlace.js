@@ -218,3 +218,36 @@ export function placeLabels(items, { hard = [], soft = [], frame, width, unit = 
     skipped: res.skipped,
   };
 }
+
+// ============================================================
+// v3.0 兩張圖改版規格 1-4：全公司逐月堆疊長條，毛利段（或虧損段）數字擺哪裡
+// 座標用螢幕 px（逐月圖的 viewBox 寬度＝圖的實際寬度，1 單位＝1px）。規格官判斷的擺放順序：
+//   1. 段內置中白字：段高 ≥ 18px，而且字寬 ≤ 長條寬 − 4px
+//   2. 長條右邊（左緣離長條 3px、和段的垂直中線對齊）：字不碰到其他長條、其他標籤、圖框
+//   3. 長條左邊：同樣的條件
+//   4. 都不行：柱頂收入數字的下一行（呼叫端寫小一級字「毛利 83.0」）
+// ============================================================
+export const SEG_LABEL_MIN_H = 18;
+export const SEG_LABEL_PAD = 4;
+export const SEG_LABEL_GAP = 3;
+
+/**
+ * @param {{x0:number,x1:number,y0:number,y1:number}} seg 毛利段（毛利 < 0 時是虧損段）
+ * @param {number} w 字寬（px）
+ * @param {{ h?: number, obstacles?: any[], frame: {x0:number,x1:number,y0:number,y1:number} }} o
+ *   obstacles：其他長條（含自己的成本段）、柱頂數字、已經放好的其他毛利標籤
+ * @returns {{ pos: 'in'|'right'|'left'|'top', box: any }}
+ */
+export function profitLabelSpot(seg, w, { h = 14, obstacles = [], frame }) {
+  const cy = (seg.y0 + seg.y1) / 2;
+  const row = (x0) => ({ x0, x1: x0 + w, y0: cy - h / 2, y1: cy + h / 2 });
+  if (seg.y1 - seg.y0 >= SEG_LABEL_MIN_H - 1e-9 && w <= seg.x1 - seg.x0 - SEG_LABEL_PAD + 1e-9) {
+    return { pos: 'in', box: row((seg.x0 + seg.x1) / 2 - w / 2) };
+  }
+  const ok = (b) => inside(b, frame) && !obstacles.some((o) => overlaps(b, o));
+  const right = row(seg.x1 + SEG_LABEL_GAP);
+  if (ok(right)) return { pos: 'right', box: right };
+  const left = row(seg.x0 - SEG_LABEL_GAP - w);
+  if (ok(left)) return { pos: 'left', box: left };
+  return { pos: 'top', box: null };
+}

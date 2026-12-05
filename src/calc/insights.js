@@ -1,7 +1,7 @@
 // ============================================================
 // 進階洞察的計算（進階洞察補充規格 v2.8）
 // ------------------------------------------------------------
-// 5 張圖各一個純函式：輸入＝清洗後資料（clean）＋ buildReport() 的結果（含基準日）＋設定。
+// 4 張圖各一個純函式（v3.0 移除原 4 號客戶健康四象限）：輸入＝清洗後資料（clean）＋ buildReport() 的結果（含基準日）＋設定。
 // 只在本機畫面使用，交接包產生程式不可以引用這裡的結果。
 // 既有計算一律不動；用到既有結果（逾期明細、低於成本明細）時直接讀 report。
 // 計算都不先四捨五入，顯示時才四捨五入。
@@ -233,7 +233,7 @@ export function churnAndLate(clean, report, { trendMonths = LATE_TREND_MONTHS, m
 }
 
 // ------------------------------------------------------------
-// 4 號：客戶健康四象限（第六節）
+// 中位數（客戶獲利風險四象限的收入分界用；原 4 號客戶健康四象限已由 v3.0 移除）
 // ------------------------------------------------------------
 export function median(values) {
   const v = [...values].sort((a, b) => a - b);
@@ -242,40 +242,8 @@ export function median(values) {
   return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
 }
 
-export const QUADRANTS = ['TR', 'BR', 'TL', 'BL'];
-
-export function customerQuadrants(clean, report) {
-  const { recent } = periods(clean, report);
-  const overdueBy = new Map(report.overdue.map((g) => [g.key, g.amount]));
-  const m = new Map();
-  for (const r of recent) {
-    const a = m.get(r.custKey) || { key: r.custKey, revenue: 0, cost: 0 };
-    a.revenue += r.revenue; a.cost += r.cost;
-    m.set(r.custKey, a);
-  }
-  const all = [...m.values()].map((c) => ({ ...c, margin: c.revenue > 0 ? (c.revenue - c.cost) / c.revenue : null, overdue: overdueBy.get(c.key) ?? 0 }));
-  const plotted = all.filter((c) => c.revenue > 0).sort((a, b) => (b.revenue - a.revenue) || byText(a.key, b.key));
-  const excluded = all.filter((c) => !(c.revenue > 0)).sort((a, b) => (a.revenue - b.revenue) || byText(a.key, b.key));
-  const R = sum(recent, (r) => r.revenue);
-  const C = sum(recent, (r) => r.cost);
-  const companyMargin = R > 0 ? (R - C) / R : null;
-  const months = [...report.compMonths, report.baseMonth];
-  if (plotted.length < 4 || companyMargin == null) {
-    return { months, ok: false, reason: plotted.length < 4 ? 'tooFew' : 'companyNone', plotted, excluded, companyMargin, medianRevenue: null, counts: null };
-  }
-  const medianRevenue = median(plotted.map((c) => c.revenue));
-  // 剛好落在線上的算右邊／上面
-  for (const c of plotted) {
-    const right = c.revenue >= medianRevenue - 1e-6;
-    const up = c.margin >= companyMargin - EPS;
-    c.quadrant = up ? (right ? 'TR' : 'TL') : (right ? 'BR' : 'BL');
-  }
-  const counts = Object.fromEntries(QUADRANTS.map((q) => [q, plotted.filter((c) => c.quadrant === q).length]));
-  return { months, ok: true, plotted, excluded, companyMargin, medianRevenue, counts, bigLoss: plotted.filter((c) => c.quadrant === 'BR') };
-}
-
 // ------------------------------------------------------------
-// 5 號：業務員視角（第七節，依每一列上的業務員歸屬）
+// 4 號：業務員視角（第七節，依每一列上的業務員歸屬；v3.0 移除原 4 號後改稱 4 號）
 // ------------------------------------------------------------
 export function salesReps(clean, report) {
   const { included, base, prev } = periods(clean, report);
@@ -326,7 +294,7 @@ export function salesReps(clean, report) {
 
 // ------------------------------------------------------------
 /**
- * 4 號橫軸（小修 #23）：範圍依實際最低、最高收入，對數空間兩端各延伸 0.1。
+ * 客戶獲利風險四象限的橫軸（小修 #23；原 4 號移除後由客戶獲利風險沿用）：範圍依實際最低、最高收入，對數空間兩端各延伸 0.1。
  * 刻度：範圍內的 10 的次方；不到 2 個改用 1、2、5 的倍數；還不到 2 個就標最低、最高收入的實際金額。
  */
 export function quadAxis(minRev, maxRev) {

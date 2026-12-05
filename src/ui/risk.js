@@ -8,9 +8,9 @@
 // - 使用者內容（客戶名稱）一律用文字節點；SVG 用 createElementNS。
 // ============================================================
 
-import { RISK_LABEL_TOP } from '../config.js';
+import { RISK_LABEL_TOP, RISK_DOT_R, RISK_RANK_TOP } from '../config.js';
 import { roundHalfAway, fmtMoney, fmtPct, fmtPoints } from '../calc/util.js';
-import { customerRisk, heatRow, RISK_QUADRANTS } from '../calc/risk.js';
+import { customerRisk, heatRow, RISK_QUADRANTS, riskOverdue, riskRanking, riskHeadline } from '../calc/risk.js';
 import { quadAxis } from '../calc/insights.js';
 import { el } from './dom.js';
 import { svg, monthShort } from './charts.js';
@@ -21,7 +21,7 @@ const r2 = (x) => Math.round(x * 100) / 100;
 
 // 1-2 四個象限：名稱、特徵、你要做什麼（管理策略照參考圖改成白話）
 const Q = {
-  priority: { name: '優先處理', feat: '收入大，毛利率掉 {d} 點以上', todo: '這個月就找業務問清楚為什麼掉（降價、改買便宜的品項、進貨變貴），從影響金額最大的開始' },
+  priority: { name: '優先處理', feat: '收入大，毛利率掉 {d} 點以上', todo: '這個月就找業務問清楚為什麼掉（降價、改買便宜的品項、進貨變貴），從右邊排行少賺最多的開始，有逾期的一起催款' },
   watch: { name: '觀察改善', feat: '收入小，毛利率掉 {d} 點以上', todo: '查報價和品項有沒有變，評估要不要調整報價；下個月再看一次' },
   maintain: { name: '重點維護', feat: '收入大，毛利率沒掉或掉不到 {d} 點', todo: '維持關係和報價，每月看它有沒有往上移' },
   monitor: { name: '一般監控', feat: '收入小，毛利率沒掉或掉不到 {d} 點', todo: '每月例行看月報就好' },
@@ -50,15 +50,19 @@ const labelW = (s) => {
 };
 
 /**
- * A 客戶獲利風險四象限。
+ * A 客戶獲利風險四象限（v3.0 第二節：點一樣大、顏色＝有沒有逾期帳款、右側「毛利少賺多少」排行、標題一句結論）。
  * @param {any} ctx { r, codes, cust, table, fold, money, custLabel, empty, compLabel, baseMo }
- * @returns {{ sub: string, body: any }}
+ * @returns {{ title: string, eyebrow: string|null, sub: string, body: any }}
  */
 export function riskBlock(ctx) {
   const { r, codes, cust, compLabel, baseMo } = ctx;
   const q = customerRisk(r);
+  const od = riskOverdue(r);
+  const head = riskHeadline(q, od);
+  // Q8（不畫圖）：標題維持「客戶獲利風險四象限」，不寫結論句、沒有眉標
+  const title = head.text; const eyebrow = head.id === 'Q8' ? null : '客戶獲利風險四象限';
   if (q.baseEmpty) {
-    return { sub: null, body: ctx.empty(`基準月 ${r.baseMonth} 沒有任何交易，所以無法畫客戶獲利風險（不是每家都正常）。可以把基準日改到有交易的月份再看。`) };
+    return { title, eyebrow, sub: null, body: ctx.empty(`基準月 ${r.baseMonth} 沒有任何交易，所以無法畫客戶獲利風險（不是每家都正常）。可以把基準日改到有交易的月份再看。`) };
   }
   const D = q.dropPoints;
   const nameOf = (key) => cust(key)?.displayName ?? '（未知客戶）';
@@ -69,8 +73,9 @@ export function riskBlock(ctx) {
     if (v === 0) return '持平';
     return v > 0 ? `下降 ${v.toFixed(1)} 點${p.nearMiss ? `（未滿 ${D} 點）` : ''}` : `上升 ${(-v).toFixed(1)} 點`;
   };
-  const impactTxt = (p) => (p.drop > 0 ? `影響金額約 ${fmtMoney(p.impact)} 元` : '沒有影響金額');
-  const sentence = (p) => `${who(p.key)}：${baseMo}收入 ${fmtMoney(p.revenue)} 元；${compLabel}合併毛利率 ${fmtPct(p.compMargin)}，${baseMo} ${fmtPct(p.baseMargin)}，${dropTxt(p)}；${impactTxt(p)}${p.quadrant ? `；${Q[p.quadrant].name}` : ''}。`;
+  const impactTxt = (p) => (p.drop > 0 ? `毛利少賺約 ${fmtMoney(p.impact)} 元` : '沒有少賺');
+  const odTxt = (key) => (od.has(key) ? `有逾期帳款 ${fmtMoney(od.get(key))} 元` : '沒有逾期帳款');
+  const sentence = (p) => `${who(p.key)}：${baseMo}收入 ${fmtMoney(p.revenue)} 元；${compLabel}合併毛利率 ${fmtPct(p.compMargin)}，${baseMo} ${fmtPct(p.baseMargin)}，${dropTxt(p)}；${impactTxt(p)}；${odTxt(p.key)}${p.quadrant ? `；${Q[p.quadrant].name}` : ''}。`;
 
   // ---------- 沒有畫的客戶（1-1） ----------
   const reasonText = { noBase: `${baseMo}沒有交易`, noComp: `${compLabel}沒有交易`, notPositive: '收入不是正數' };
@@ -80,7 +85,7 @@ export function riskBlock(ctx) {
     : null;
 
   // ---------- 數字表格（預設收合；少於 4 家直接展開） ----------
-  const tableNode = ctx.table(['客戶', { text: `${baseMo}收入`, class: 'r' }, { text: `${compLabel}合併毛利率`, class: 'r' }, { text: `${baseMo}毛利率`, class: 'r' }, { text: '下降（點）', class: 'r' }, { text: '影響金額（元）', class: 'r' }, '象限'],
+  const tableNode = ctx.table(['客戶', { text: `${baseMo}收入`, class: 'r' }, { text: `${compLabel}合併毛利率`, class: 'r' }, { text: `${baseMo}毛利率`, class: 'r' }, { text: '下降（點）', class: 'r' }, { text: '毛利少賺（元）', class: 'r' }, { text: '逾期金額（元）', class: 'r' }, '象限'],
     q.plotted.map((p) => el('tr', {},
       el('td', {}, ctx.custLabel(nameOf(p.key), codeOf(p.key), cust(p.key)?.otherNames ?? [])),
       el('td', { class: 'r' }, ctx.money(p.revenue)),
@@ -88,6 +93,7 @@ export function riskBlock(ctx) {
       el('td', { class: 'r num' }, fmtPct(p.baseMargin)),
       el('td', { class: `r ${roundHalfAway(p.drop, 1) > 0 ? (p.up ? 'rk-drop is-up-q' : 'rk-drop') : ''}` }, dropTxt(p)),
       el('td', { class: 'r' }, p.drop > 0 ? ctx.money(p.impact) : el('span', { class: 'na' }, '—')),
+      el('td', { class: 'r' }, od.has(p.key) ? ctx.money(od.get(p.key)) : el('span', { class: 'na' }, '—')),
       el('td', {}, p.quadrant ? Q[p.quadrant].name : '少於 4 家，沒有分象限'))), { caption: '客戶獲利風險四象限的數字' });
   const excludedList = q.excluded.length
     ? el('div', { class: 'rk-excluded' },
@@ -95,12 +101,13 @@ export function riskBlock(ctx) {
       el('ul', {}, q.excluded.map((e) => el('li', {}, ctx.custLabel(nameOf(e.key), codeOf(e.key)), el('span', { class: 'rk-why' }, `：${reasonText[e.reason]}`)))))
     : null;
   const narrow = window.matchMedia('(max-width: 767px)').matches; // 手機：不畫泡泡圖、表格直接展開（第四節）
-  const foldNode = ctx.fold('tbl-risk', `排序：象限依優先處理、觀察改善、重點維護、一般監控；同象限依影響金額由大到小。影響金額＝下降點數 ÷ 100 × ${baseMo}收入。${q.ok ? medianNote(q.plotted.length) : ''}`, [tableNode, excludedList], !q.ok || narrow);
+  const foldNode = ctx.fold('tbl-risk', `排序：象限依優先處理、觀察改善、重點維護、一般監控；同象限依毛利少賺由大到小。毛利少賺＝下降點數 ÷ 100 × ${baseMo}收入。逾期金額＝逾期帳款區塊那一家的小計。${q.ok ? medianNote(q.plotted.length) : ''}`, [tableNode, excludedList], !q.ok || narrow);
 
   const scale = (kind) => (kind === 'decade' ? '橫軸越往右收入越多，每一大格是 10 倍。' : '橫軸越往右收入越多，用對數刻度：同樣的距離代表同樣的倍數。');
   if (!q.ok) {
     return {
-      sub: `越右邊這個月收入越多，越上面毛利率比 ${compLabel}合併掉越多；泡泡越大，掉的毛利越多。`,
+      title, eyebrow,
+      sub: `越右邊這個月收入越多，越上面毛利率比 ${compLabel}合併掉越多。`,
       body: [el('p', { class: 'chart-note chart-note--lead' }, '可以比較的客戶少於 4 家，分象限沒有意義，請看數字表格。'),
         excludedLine ? el('p', { class: 'chart-note' }, excludedLine) : null, foldNode],
     };
@@ -124,15 +131,15 @@ export function riskBlock(ctx) {
   if ((-lo / (hi - lo)) * PH < BELOW0) lo = -(BELOW0 * hi) / (PH - BELOW0);
   const ys = (d) => r2(T + PH - ((capped(d) - lo) / (hi - lo)) * PH);
   const medX = xs(q.medianRevenue); const yD = ys(D); const y0 = ys(0);
-  const maxI = Math.max(0, ...q.plotted.map((p) => p.impact));
-  const radius = (p) => (p.drop > 0 && maxI > 0 ? Math.max(5, 18 * Math.sqrt(p.impact / maxI)) : 4);
+  const radius = () => RISK_DOT_R; // v3.0 2-1：所有點一樣大（不再依影響金額縮放）
 
   const c = q.counts;
   const pri = q.plotted.filter((p) => p.quadrant === 'priority');
   const top = [...q.plotted].filter((p) => p.drop > 0).sort((a, b) => b.impact - a.impact)[0];
-  const alt = `${baseMo} ${q.plotted.length} 家客戶${q.excluded.length ? `（另 ${q.excluded.length} 家沒有畫）` : ''}：`
-    + `優先處理 ${c.priority} 家${pri.length ? `（${pri.slice(0, 3).map((p) => nameOf(p.key)).join('、')}${pri.length > 3 ? '等' : ''}）` : ''}、觀察改善 ${c.watch} 家、重點維護 ${c.maintain} 家、一般監控 ${c.monitor} 家。`
-    + (top ? `影響金額最大的是${nameOf(top.key)}，約 ${fmtMoney(top.impact)} 元。` : '這個月沒有客戶的毛利率比前期低。');
+  const odCount = q.plotted.filter((p) => od.has(p.key)).length;
+  const alt = `${title}。${baseMo} ${q.plotted.length} 家客戶${q.excluded.length ? `（另 ${q.excluded.length} 家沒有畫）` : ''}：`
+    + `優先處理 ${c.priority} 家${pri.length ? `（${pri.slice(0, 3).map((p) => nameOf(p.key)).join('、')}${pri.length > 3 ? '等' : ''}）` : ''}、觀察改善 ${c.watch} 家、重點維護 ${c.maintain} 家、一般監控 ${c.monitor} 家；有逾期帳款的 ${odCount} 家。`
+    + (top ? `毛利少賺最多的是${nameOf(top.key)}，約 ${fmtMoney(top.impact)} 元。` : '這個月沒有客戶的毛利率比前期低。');
   const chart = svg('svg', { class: 'chart chart-risk', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${alt}${medianNote(q.plotted.length)}` });
   const hide = { 'aria-hidden': 'true' };
   chart.append(
@@ -172,7 +179,7 @@ export function riskBlock(ctx) {
     svg('text', { class: 'rk-zero-note', x: L + 6, y: y0 + 14, ...hide }, '0 以下＝毛利率比前期好'),
   );
 
-  // 標名稱：「優先處理」全部＋影響金額前 RISK_LABEL_TOP 名
+  // 標名稱：「優先處理」全部＋毛利少賺（影響金額）前 RISK_LABEL_TOP 名
   const labelled = new Set([...pri.map((p) => p.key), ...[...q.plotted].filter((p) => p.drop > 0).sort((a, b) => b.impact - a.impact).slice(0, RISK_LABEL_TOP).map((p) => p.key)]);
   // 名稱標籤：留在泡泡所在的同一區（不跨中位數線、5 點線、0 線）；一定要避開其他名稱、四個角落的象限名稱、0 線下的灰字；不壓泡泡。
   // 擺法見 labelPlace.js：近處不畫引線；近處放不下就在同一區內找離泡泡最近的空位、畫引線；同一區放不下就不標（名稱絕不互疊）
@@ -257,14 +264,15 @@ export function riskBlock(ctx) {
     }).observe(chart);
   }
 
-  // 每一點是一個按鈕（滑鼠滑過、Tab 都看得到完整說明；按下捲到熱力圖該家那一列）；大的先畫、小的後畫
-  const points = [...q.plotted].sort((a, b) => radius(b) - radius(a)).map((p) => {
+  // 每一點是一個按鈕（滑鼠滑過、Tab 都看得到完整說明；按下捲到熱力圖該家那一列）。
+  // v3.0 2-1：沒有逾期的（空心）先畫、有逾期的（實心橘）後畫，實心點不會被空心點蓋住；同類依收入由大到小
+  const points = [...q.plotted].sort((a, b) => od.has(a.key) - od.has(b.key) || b.revenue - a.revenue).map((p) => {
     const tip = sentence(p);
     const xPct = xs(p.revenue) / W;
     const side = xPct > 0.6 ? ' tip-left' : xPct < 0.4 ? ' tip-right' : '';
     const clip = p.drop > CAP ? `▲ ${dropTxt(p)}` : p.drop < -CAP ? `▼ ${dropTxt(p)}` : null;
     return el('button', {
-      type: 'button', class: `qd-pt rk-pt${p.drop > 0 ? ' is-drop' : ''}${side}`, 'data-goto-cust': p.key, 'aria-label': `${tip}按下看逐月毛利率`,
+      type: 'button', class: `qd-pt rk-pt${od.has(p.key) ? ' is-od' : ''}${side}`, 'data-goto-cust': p.key, 'aria-label': `${tip}按下看逐月毛利率`,
       style: { '--x': `${r2((xs(p.revenue) / W) * 100)}%`, '--y': `${r2((ys(p.drop) / H) * 100)}%`, '--r': `${r2(radius(p))}px` },
     }, clip ? el('span', { class: 'qd-clip rk-clip', 'aria-hidden': 'true' }, clip) : null, el('span', { class: 'qd-tip', 'aria-hidden': 'true' }, `${tip}按下看逐月毛利率`));
   });
@@ -275,14 +283,36 @@ export function riskBlock(ctx) {
       el('td', {}, Q[k].feat.replace('{d}', String(D))), el('td', {}, Q[k].todo), el('td', { class: 'r num' }, `${c[k]} 家`))),
     { class: 'tbl--compact rk-quads', caption: '四個象限與你要做什麼' });
 
+  // ---------- v3.0 2-3 右側「毛利少賺多少」排行（窄寬度放到圖的下方；手機在象限小表上面） ----------
+  const rank = riskRanking(q, od, codeOf);
+  const first = rank[0]?.impact || 1;
+  const wanOrLess = (v) => (v < 1000 ? '不到 0.1 萬' : `${wan1(v)} 萬`);
+  const rankNode = el('div', { class: 'rk-rank' },
+    el('p', { class: 'rk-rank-h' }, `毛利少賺多少（前 ${RISK_RANK_TOP} 名）`),
+    el('p', { class: 'rk-rank-sub' }, `如果毛利率維持 ${compLabel}合併的水準，這個月會多賺的毛利。`),
+    rank.length
+      ? el('ol', { class: 'rk-rank-list' }, rank.map((x, i) => el('li', {},
+        el('button', {
+          type: 'button', class: `rk-rank-row${x.hasOverdue ? ' is-od' : ''}`, 'data-goto-cust': x.key,
+          'aria-label': `第 ${i + 1} 名，${who(x.key)}，毛利少賺約 ${fmtMoney(x.impact)} 元${x.quadrant ? `，${Q[x.quadrant].name}` : ''}，${odTxt(x.key)}。按下看逐月毛利率`,
+        },
+        el('span', { class: 'rk-rank-no num', 'aria-hidden': 'true' }, String(i + 1)),
+        el('span', { class: 'rk-rank-who', 'aria-hidden': 'true' }, `${short6(nameOf(x.key))} ${codeOf(x.key)}`.trim(), x.hasOverdue ? el('span', { class: 'rk-rank-od' }, '逾期') : null),
+        el('span', { class: 'rk-rank-bar', 'aria-hidden': 'true' }, el('span', { class: 'rk-rank-fill', style: { '--w': `${r2((x.impact / first) * 100)}%` } })),
+        el('span', { class: 'rk-rank-amt num', 'aria-hidden': 'true' }, wanOrLess(x.impact))))))
+      : el('p', { class: 'rk-rank-none' }, '這個月沒有客戶的毛利率比前期低，沒有少賺的毛利。'));
+
   return {
-    sub: `越右邊這個月收入越多，越上面毛利率比 ${compLabel}合併掉越多；泡泡越大，掉的毛利越多。毛利率掉最多的不一定最該先處理，還要看收入大小。本月毛利率偏低但沒有掉的客戶，請看下面的毛利異常客戶。${scale(axis.kind)}`,
+    title, eyebrow,
+    sub: `越右邊這個月收入越多，越上面毛利率比 ${compLabel}合併掉越多。實心橘點＝到基準日有逾期帳款，空心＝沒有。毛利率掉最多的不一定最該先處理，還要看收入大小；右邊排行是毛利少賺最多的前 ${RISK_RANK_TOP} 家。本月毛利率偏低但沒有掉的客戶，請看下面的毛利異常客戶。${scale(axis.kind)}`,
     body: [
       el('p', { class: 'chart-legend', 'aria-hidden': 'true' },
-        el('span', { class: 'lg' }, el('span', { class: 'lg-dot lg-dot--base-fill' }), '毛利率比前期低（泡泡越大，影響金額越多）'),
-        el('span', { class: 'lg' }, el('span', { class: 'lg-dot lg-dot--muted-hollow' }), '持平或變好'),
+        el('span', { class: 'lg' }, el('span', { class: 'lg-dot lg-dot--od' }), '到基準日有逾期帳款'),
+        el('span', { class: 'lg' }, el('span', { class: 'lg-dot lg-dot--no-od' }), '沒有逾期帳款'),
         el('span', { class: 'lg' }, `單位：下降＝百分點；高於 ${CAP} 或低於 −${CAP} 點的畫在邊上加 ▲／▼`)),
-      el('div', { class: 'rk' }, chart, el('div', { class: 'qd-pts' }, points)),
+      el('div', { class: 'rk-host' }, el('div', { class: 'rk-layout' },
+        el('div', { class: 'rk' }, chart, el('div', { class: 'qd-pts' }, points)),
+        rankNode)),
       el('p', { class: 'chart-note' }, `分界：收入中位數 ${wan1(q.medianRevenue)} 萬（畫出來的 ${q.plotted.length} 家）、下降 ${D} 點（同毛利異常的判斷）。`),
       el('p', { class: 'chart-note' }, medianNote(q.plotted.length)),
       excludedLine ? el('p', { class: 'chart-note rk-note' }, excludedLine) : null,
