@@ -8,7 +8,7 @@ import { APP_VERSION, OVERDUE_BUCKETS, MARGIN_ALERT } from '../config.js';
 import { RULES_NOTICE, SCOPE_LABEL, RESULT, UI_WORDS } from '../issueText.js';
 import { fmtMoney, fmtPct, fmtPoints, fmtPrice, fmtInt, roundHalfAway } from '../calc/util.js';
 import { bucketLabels } from '../calc/report.js';
-import { buildCompare, overdueAging, lossRanking, monthlyChartRows, monthlyHeadline, monthOverMonth, momText, belowAverage, wanText, monthsLabel } from '../calc/charts.js';
+import { buildCompare, overdueAging, lossRanking, monthlyChartRows, monthlyHeadline, monthOverMonth, momText, belowAverage, wanText, wanOrLess, monthsLabel } from '../calc/charts.js';
 import { handoffFileName, taipeiStamp } from '../handoff/buildHandoff.js';
 import { selfCheck, greenMessage, conclusionMessage, coincidenceMessage, CHECK_GROUPS, PRICE_GROUP } from '../handoff/selfCheck.js';
 import { summaryText, RESTORE_MESSAGES } from '../restore/restore.js';
@@ -181,13 +181,55 @@ function table(headers, rows, opts = {}) {
       opts.foot ? el('tfoot', {}, opts.foot) : null));
 }
 
-/** 區塊。eyebrow：v3.0 標題改成一句結論時，原本的區塊名稱縮成標題上方的小字（眉標） */
-function block(title, sub, body, { eyebrow = null, ...attrs } = {}) {
-  return el('div', { class: 'block enter', ...attrs },
-    el('div', { class: 'block-head' },
-      eyebrow ? el('p', { class: 'blk-eyebrow' }, eyebrow) : null,
-      el('h3', { class: `blk-h${eyebrow ? ' blk-h--lead' : ''}` }, title), sub ? el('span', { class: 'hint' }, sub) : null),
-    body);
+/**
+ * v3.1 月結報表的區塊＝收合卡片（本人 12/5：「每個區塊都變成 toggle，點擊才展開」，外觀同資料檢查的兩張卡片）。
+ * 標題列是一顆 button（aria-expanded／aria-controls，Enter／Space 開關）：左邊標題、右邊一顆重點數字膠囊、最右邊箭頭。
+ * 預設全部收合；同一筆紀錄裡（例如改基準日重算）記得哪幾張開著，換一筆紀錄（重新上傳、打開歷史紀錄）就全部收合。
+ * 圖表收合時沒有尺寸：逐月圖、四象限都用 ResizeObserver，展開、寬度從 0 變成實際寬度時才量字寬並重擺（不會用 0 寬判斷）。
+ * eyebrow：v3.0 標題改成一句結論時，原本的區塊名稱縮成標題上方的小字（眉標）。
+ */
+const cardState = { owner: null, open: new Set() };
+function block(id, title, sub, body, { eyebrow = null, pill = null, tone = null, class: cls = 'block enter' } = {}) {
+  const open = cardState.open.has(id);
+  return el('section', { class: `${cls} rcard`, 'data-card': id },
+    el('h3', { class: 'rcard-h' },
+      el('button', { type: 'button', class: 'rcard-toggle', id: `rc-btn-${id}`, 'aria-expanded': open ? 'true' : 'false', 'aria-controls': `rc-panel-${id}`, 'data-card-toggle': id },
+        el('span', { class: 'rcard-titles' },
+          eyebrow ? el('span', { class: 'blk-eyebrow' }, eyebrow) : null,
+          el('span', { class: 'blk-h' }, title)),
+        pill ? el('span', { class: `count rcard-pill${tone ? ` count--${tone}` : ''}` }, pill) : null,
+        el('span', { class: 'chev', 'aria-hidden': 'true' }))),
+    el('div', { class: 'rcard-panel', id: `rc-panel-${id}`, role: 'region', 'aria-labelledby': `rc-btn-${id}`, hidden: !open },
+      sub ? el('p', { class: 'hint rcard-hint' }, sub) : null,
+      body));
+}
+
+/** 開／關一張卡片（記住狀態）；回傳開了沒有 */
+function setCard(card, open) {
+  const id = card.dataset.card;
+  const btn = card.querySelector(':scope > .rcard-h > .rcard-toggle');
+  const panel = card.querySelector(':scope > .rcard-panel');
+  if (!btn || !panel) return false;
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  panel.hidden = !open;
+  if (open) cardState.open.add(id); else cardState.open.delete(id);
+  syncCardsAll();
+  return open;
+}
+const reportCards = () => [...document.querySelectorAll('[data-slot="report"] [data-card]')];
+/** 月結報表標題列右側「全部展開／全部收合」：全部都開著時寫「全部收合」 */
+function syncCardsAll() {
+  const btn = $('[data-cards-all]');
+  if (!btn) return;
+  const cards = reportCards();
+  btn.hidden = !cards.length;
+  const allOpen = cards.length > 0 && cards.every((c) => cardState.open.has(c.dataset.card));
+  btn.textContent = allOpen ? '全部收合' : '全部展開';
+}
+/** 要捲到卡片裡的某一列時，先把那張卡片打開 */
+function openCardOf(node) {
+  const card = node?.closest?.('[data-card]');
+  if (card && card.querySelector(':scope > .rcard-panel')?.hidden) setCard(card, true);
 }
 
 /**
@@ -454,6 +496,7 @@ function renderFile() {
 // ============================================================
 function renderReport() {
   renderReportBody();
+  syncCardsAll(); // 沒有報表（讀檔失敗、基準日前沒有訂單）時把「全部展開」藏起來
   // 計算規格 v2.3：H4（欄名缺少、改名或重複，照位置讀）的提示也放在報表最上方，直到重新上傳
   const s = session.state;
   // 整份沒算進報表時沒有數字可以錯，不放這塊（欄名提示仍在檔案摘要）
@@ -493,6 +536,7 @@ function renderReportBody() {
       el('span', {}, `檔案裡最晚的單據日期是 ${s.clean.latestOrderDate}。`)));
     return;
   }
+  if (cardState.owner !== s) { cardState.owner = s; cardState.open.clear(); } // 換一筆紀錄：全部收合
   const ov = r.overview;
   const codes = s.codes;
   const cust = (key) => s.clean.customers.get(key);
@@ -657,24 +701,31 @@ function renderReportBody() {
         el('td', { class: 'r' }, money(l.profit)),
         el('td', { class: 'r' }, pctCell(l.margin)))), { class: 'tbl--compact' })));
 
+  // v3.1 卡片的重點數字膠囊：逐月概況＝基準月毛利率（低於期間平均時用警示色）；低於成本＝明細筆數
+  const monthlyPill = !base.rows ? { pill: '無交易' } : base.margin == null ? { pill: '毛利率 不適用' }
+    : { pill: `毛利率 ${fmtPct(base.margin)}`, tone: belowAverage(base.margin, avgMargin) ? 'warn' : null };
+  const belowLines = r.belowCost.reduce((n, o) => n + o.lines.length, 0);
   fill(slot,
-    kpis, scope,
+    // 結論卡（四個大數字）也收進卡片；範圍說明（期間、讀入列數、沒算進報表的提醒）不收合，一直看得到
+    block('summary', `${baseMo}重點數字`, '收入、毛利率、毛利異常客戶、逾期帳款；下面每一張卡片點開看細節。', kpis,
+      { pill: base.rows ? `收入 ${wanText(base.revenue)} 萬` : '無交易' }),
+    scope,
     // 小修 #16：期間只有 1 個月時兩張圖都不畫，表格直接展開
     r.companyMonthly.length < 2
-      ? block(headline.text, null, [
+      ? block('monthly', headline.text, null, [
         el('p', { class: 'chart-note chart-note--lead' }, '只有 1 個月的資料，沒有逐月變化可以畫，數字請看下表。'),
         fold('tbl-company', '收入＝Σ未稅金額；成本＝Σ數量×單位成本',
-          table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot }), true)], { eyebrow: '全公司逐月概況' })
-      : block(headline.text, '長條總高＝收入，下段是毛利、上段是成本；月份下方是毛利率和比上月。', [
+          table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot }), true)], { eyebrow: '全公司逐月概況', ...monthlyPill })
+      : block('monthly', headline.text, '長條總高＝收入，下段是毛利、上段是成本；月份下方是毛利率和比上月。', [
         monthlyStack(chartRows.rows, { baseMonth: r.baseMonth, describedBy: 'tbl-company', label: stackLabel, avg: avgMargin, avgText: avgMargin == null ? '' : fmtPct(avgMargin), avgLegend, monthName }),
         hasLoss ? el('p', { class: 'chart-note' }, '0 線下方紅色＝那個月成本比收入高，虧掉的金額。') : null,
         chartRows.clipped ? el('p', { class: 'chart-note' }, `只畫最近 ${chartRows.rows.length} 個月，完整數字請看表格。`) : null,
         fold('tbl-company', '長條總高＝收入＝成本＋毛利；圖例的期間平均＝最下面「期間合計」那一列的毛利率。',
-          table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot }), narrow)], { eyebrow: '全公司逐月概況' }),
+          table(['月份', { text: '收入', class: 'r' }, { text: '成本', class: 'r' }, { text: '毛利', class: 'r' }, { text: '毛利率', class: 'r' }], companyRows, { foot: companyFoot }), narrow)], { eyebrow: '全公司逐月概況', ...monthlyPill }),
     // v2.9 第零節：全公司逐月概況 → 客戶獲利風險四象限 → 各客戶逐月毛利率（熱力圖）→ 毛利異常客戶
-    block(risk.title, risk.sub, risk.body, { class: 'block enter block--risk', eyebrow: risk.eyebrow }),
-    block('各客戶逐月毛利率', heat.sub, heat.body),
-    block('毛利異常客戶', r.marginAlerts.length
+    block('risk', risk.title, risk.sub, risk.body, { class: 'block enter block--risk', eyebrow: risk.eyebrow, pill: risk.pill, tone: risk.tone }),
+    block('heat', '各客戶逐月毛利率', heat.sub, heat.body, { pill: `${r.custMonthly.length} 家` }),
+    block('alerts', '毛利異常客戶', r.marginAlerts.length
       ? `灰點是 ${cmp.compLabel}合併的毛利率，右點是 ${baseMo}。右點紅色＝低於 ${low}%；橘色＝比前期掉 ${MARGIN_ALERT.dropPoints} 點以上。`
       : `基準月比前 ${r.compMonths.length} 個月合併低 ${MARGIN_ALERT.dropPoints} 個百分點以上，或基準月低於 ${low}%`,
       r.marginAlerts.length
@@ -685,14 +736,18 @@ function renderReportBody() {
         }),
         fold('tbl-alerts', `基準月比前 ${r.compMonths.length} 個月合併低 ${MARGIN_ALERT.dropPoints} 個百分點以上，或基準月低於 ${low}%`,
           table(['客戶', { text: `${r.baseMonth} 收入`, class: 'r' }, { text: `${r.baseMonth} 毛利率`, class: 'r' }, { text: `${r.compMonths[0]}～${r.compMonths.at(-1)} 毛利率`, class: 'r' }, { text: '變化', class: 'r' }, '符合條件'], alertRows))]
-        : empty(base.rows ? '這個基準月沒有毛利異常的客戶。' : `基準月 ${r.baseMonth} 沒有任何交易，所以無法判斷毛利異常（不是每家都正常）。可以把基準日改到有交易的月份再看。`)),
+        : empty(base.rows ? '這個基準月沒有毛利異常的客戶。' : `基準月 ${r.baseMonth} 沒有任何交易，所以無法判斷毛利異常（不是每家都正常）。可以把基準日改到有交易的月份再看。`),
+      { pill: base.rows ? `${r.marginAlerts.length} 家` : '無法判斷', tone: r.marginAlerts.length ? 'warn' : null }),
     // 逾期帳款與低於成本明細各佔整列寬：低於成本的表有 8 欄，半寬放不下（桌面也要完整顯示，不用左右滑）
-    block('逾期帳款', `到基準日仍未收款，且到期日早於 ${r.closingDate}`, r.overdue.length ? [overdueKey(), overdueCols(), overdueList, el('p', { class: 'block-total' }, '合計 ', money(r.overdueTotal), ' 元')] : empty('到基準日沒有逾期帳款。')),
-    block('低於成本明細', r.belowCost.length ? '上面依虧多少排名，長條越長虧越多；下面是依訂單分組的明細。虧損＝數量 × 單位成本 − 未稅金額。' : '單價（或回推單價）低於單位成本的明細，依訂單分組',
-      r.belowCost.length ? [lossRank, el('div', { class: 'orders' }, belowBlocks)] : empty('期間內沒有低於成本的明細。')),
+    block('overdue', '逾期帳款', `到基準日仍未收款，且到期日早於 ${r.closingDate}`, r.overdue.length ? [overdueKey(), overdueCols(), overdueList, el('p', { class: 'block-total' }, '合計 ', money(r.overdueTotal), ' 元')] : empty('到基準日沒有逾期帳款。'),
+      r.overdue.length ? { pill: wanOrLess(r.overdueTotal), tone: 'warn' } : { pill: '沒有逾期' }),
+    block('below', '低於成本明細', r.belowCost.length ? '上面依虧多少排名，長條越長虧越多；下面是依訂單分組的明細。虧損＝數量 × 單位成本 − 未稅金額。' : '單價（或回推單價）低於單位成本的明細，依訂單分組',
+      r.belowCost.length ? [lossRank, el('div', { class: 'orders' }, belowBlocks)] : empty('期間內沒有低於成本的明細。'),
+      { pill: `${belowLines} 筆`, tone: belowLines ? 'bad' : null }),
     // 進階洞察（v2.8；v3.0 移除原 4 號）：4 張預設收起、點開才計算；只在本機畫面，不進交接包
-    block('進階洞察', '這 4 張圖只在這台電腦顯示，不會放進 AI 交接包。點標題列才會打開。',
-      insightList({ s, r, codes, cust, table, fold, money, custLabel, empty, onError: renderTech }), { class: 'block enter block--insights' }));
+    block('insights', '進階洞察', '這 4 張圖只在這台電腦顯示，不會放進 AI 交接包。下面每一張也是點標題列才會打開。',
+      insightList({ s, r, codes, cust, table, fold, money, custLabel, empty, onError: renderTech }), { class: 'block enter block--insights', pill: '4 張圖' }));
+  syncCardsAll();
 }
 
 // ============================================================
@@ -1507,6 +1562,29 @@ function bind() {
     changeClosingDate(s.clean.defaultClosingDate);
   });
 
+  // v3.1 月結報表的收合卡片：點標題列開關；標題列右側「全部展開／全部收合」
+  $('[data-slot="report"]').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-card-toggle]');
+    if (!t) return;
+    const card = t.closest('[data-card]');
+    setCard(card, t.getAttribute('aria-expanded') !== 'true');
+  });
+  $('[data-cards-all]').addEventListener('click', () => {
+    const cards = reportCards();
+    const open = !cards.every((c) => cardState.open.has(c.dataset.card));
+    for (const c of cards) setCard(c, open);
+  });
+  // 列印時全部展開，印完回到原本的開關狀態
+  let printClosed = null;
+  window.addEventListener('beforeprint', () => {
+    printClosed = reportCards().filter((c) => !cardState.open.has(c.dataset.card));
+    for (const c of printClosed) setCard(c, true);
+  });
+  window.addEventListener('afterprint', () => {
+    if (printClosed) for (const c of printClosed) if (c.isConnected) setCard(c, false);
+    printClosed = null;
+  });
+
   $('[data-make-handoff]').addEventListener('click', () => {
     try {
       session.generateHandoff();
@@ -1670,6 +1748,7 @@ async function startPersistence() {
 function gotoOrder(idx) {
   const box = document.querySelector(`[data-order-idx="${CSS.escape(idx)}"]`);
   if (!box) return;
+  openCardOf(box);
   box.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'center' });
   box.classList.remove('is-flash');
   void box.offsetWidth;
@@ -1679,6 +1758,7 @@ function gotoOrder(idx) {
 function gotoCustomer(key) {
   const row = document.querySelector(`tr[data-cust="${CSS.escape(key)}"]`);
   if (!row) return;
+  openCardOf(row); // 熱力圖卡片收著時先打開
   row.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'center' });
   row.classList.remove('is-flash');
   void row.offsetWidth;

@@ -946,3 +946,30 @@ td.rk-drop.is-up-q { color: var(--bad); font-weight: 600; }
 .rk-rank-fill { display: block; height: 100%; width: var(--w); background: var(--c-muted); }
 .rk-rank-row.is-od .rk-rank-fill { background: var(--c-overdue); }
 .rk-rank-none { margin: 0; font-size: 13px; color: var(--c-muted-ink); }
+
+/* ============================================================
+   v3.1 月結報表每個區塊改成收合卡片（外觀同資料檢查的「沒有算進報表的資料」「有算進報表，但建議確認」）
+   ============================================================ */
+.sec-head .closing { margin-left: auto; }
+.rcard { padding: 0 !important; overflow: hidden; }
+.rcard-h { margin: 0; font-size: inherit; font-weight: inherit; }
+.rcard-toggle { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 20px; border: 0; background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.rcard-toggle:hover { background: var(--surface-2); }
+.rcard-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.rcard-titles { display: flex; flex-direction: column; gap: 2px; margin-right: auto; min-width: 0; }
+.rcard-titles .blk-eyebrow { display: block; flex: none; margin: 0; }
+.rcard-titles .blk-h { display: block; overflow-wrap: anywhere; }
+.rcard-pill { flex: none; white-space: nowrap; }
+.rcard .count--warn { color: var(--c-warn-ink); } /* 報表區文字對比 ≥ 4.5:1：膠囊字用文字專用色 */
+.rcard-toggle[aria-expanded="true"] .chev { transform: rotate(-135deg) translateY(-1px); }
+.rcard-panel { padding: 4px 20px 20px; border-top: 1px solid var(--line-2); }
+.rcard-hint { display: block; margin: 10px 0 12px; }
+.cards-all { flex: none; }
+@media (max-width: 767px) {
+  .rcard-toggle { padding: 12px 14px; gap: 8px; }
+  .rcard-panel { padding: 4px 14px 16px; }
+}
+@media print {
+  .rcard-panel[hidden] { display: block !important; }
+  .cards-all, .rcard .chev { display: none !important; }
+}

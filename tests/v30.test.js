@@ -300,3 +300,70 @@ test('12/5 修正 4：擺放框的上下邊可以用實際量到的字框（asc�
     }
   }
 });
+
+// ---------- 第十八輪補測：圖 1 毛利標籤放長條右邊時，碰到下一個月份改放柱頂下一行的那行字 ----------
+import { placeProfitLabels, overlaps } from '../src/ui/labelPlace.js';
+
+test('第十八輪：改放柱頂下一行的小字也算障礙，前一個月的右邊標籤會讓開（虛構 1024 寬重現）', () => {
+  // 1024 寬、12 個月：柱寬 32、間隔約 25。A 月毛利段矮（放不進段內）；B 月收入很小、毛利段更矮，
+  // B 的右邊被 C 月的長條和數字擋住、左邊被 A 的標籤擋住 → B 改放柱頂下一行「毛利 0.2」（比長條寬，伸進 A、B 之間的空隙）
+  const frame = { x0: 0, x1: 728, y0: 0, y1: 230 };
+  const bar = (x0, y0, y1) => ({ x0, x1: x0 + 32, y0, y1 });
+  const A = { key: 'A', seg: bar(100, 190, 200), w: 17.5, sub: { x0: 100 + 16 - 20, x1: 100 + 16 + 20, y0: 70, y1: 83 } };
+  const Bseg = bar(157, 196, 200);
+  const B = { key: 'B', seg: Bseg, w: 17.5, sub: { x0: 157 + 16 - 22, x1: 157 + 16 + 22, y0: 181, y1: 194 } };
+  const obstacles = [
+    bar(100, 80, 190), A.seg,            // A 的成本段、毛利段
+    bar(157, 183, 196), Bseg,            // B 的成本段、毛利段（矮）
+    bar(214, 60, 200),                   // C 整根長條
+    { x0: 192, x1: 214, y0: 186, y1: 200 }, // C 左邊的東西（擋住 B 的右邊）
+    { x0: 108, x1: 124, y0: 63, y1: 77 },   // A 柱頂數字
+    { x0: 165, x1: 181, y0: 166, y1: 180 }, // B 柱頂數字
+  ];
+  // 只擺一次（舊做法）：A 先放右邊，B 才改放柱頂下一行，兩個字框疊在一起
+  const once = new Map();
+  const placed = [];
+  for (const it of [A, B]) {
+    const s = profitLabelSpot(it.seg, it.w, { h: 14, frame, obstacles: [...obstacles, ...placed] });
+    once.set(it.key, s); if (s.box) placed.push(s.box);
+  }
+  assert.equal(once.get('A').pos, 'right');
+  assert.equal(once.get('B').pos, 'top');
+  assert.ok(overlaps(once.get('A').box, B.sub), '舊做法會疊字（重現）');
+  // 新做法：B 改放柱頂後重擺，A 讓開（改放左邊），所有字框都不重疊
+  const res = placeProfitLabels([A, B], { obstacles, frame, h: 14 });
+  assert.equal(res.get('B').pos, 'top');
+  assert.equal(res.get('A').pos, 'left');
+  assert.ok(!overlaps(res.get('A').box, B.sub));
+  // 段高 0（毛利＝0）的月份一開始就放柱頂
+  const Z = { key: 'Z', seg: null, w: 10, sub: { x0: 0, x1: 10, y0: 0, y1: 10 } };
+  assert.equal(placeProfitLabels([Z], { frame }).get('Z').pos, 'top');
+});
+
+test('第十八輪：隨機 300 組，擺好的標籤（含柱頂下一行的小字）兩兩不重疊、也不碰長條', () => {
+  let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let n = 0; n < 300; n += 1) {
+    const months = 4 + Math.floor(rnd() * 9); const slot = 700 / months; const bw = Math.max(8, Math.min(46, slot * 0.56));
+    const frame = { x0: 0, x1: 720, y0: 0, y1: 230 };
+    const obstacles = []; const items = [];
+    for (let i = 0; i < months; i += 1) {
+      const x = 20 + slot * (i + 0.5); const x0 = x - bw / 2;
+      const total = 20 + rnd() * 170; const ph = rnd() < 0.15 ? 0 : rnd() * Math.min(total, 30);
+      const seg = { x0, x1: x0 + bw, y0: 200 - ph, y1: 200 };
+      const cost = { x0, x1: x0 + bw, y0: 200 - total, y1: 200 - ph };
+      obstacles.push(seg, cost);
+      const tw = 14 + rnd() * 10; const topY = 200 - total;
+      obstacles.push({ x0: x - tw / 2, x1: x + tw / 2, y0: topY - 17, y1: topY - 3 });
+      const sw = 30 + rnd() * 40;
+      items.push({ key: String(i), seg: ph > 0 ? seg : null, w: 14 + rnd() * 12, sub: { x0: x - sw / 2, x1: x + sw / 2, y0: topY - 16, y1: topY - 3 } });
+    }
+    const res = placeProfitLabels(items, { obstacles, frame, h: 14 });
+    const boxes = [...res.values()].filter((r) => r.pos !== 'in' && r.pos !== 'top').map((r) => r.box);
+    const subs = [...res.values()].filter((r) => r.pos === 'top').map((r) => r.box);
+    for (let a = 0; a < boxes.length; a += 1) {
+      for (let b = a + 1; b < boxes.length; b += 1) assert.ok(!overlaps(boxes[a], boxes[b]));
+      for (const s of subs) assert.ok(!overlaps(boxes[a], s), `第 ${n} 組：右／左標籤碰到柱頂下一行的小字`);
+      for (const o of obstacles) assert.ok(!overlaps(boxes[a], o));
+    }
+  }
+});

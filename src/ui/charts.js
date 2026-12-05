@@ -10,7 +10,7 @@ import { MARGIN_ALERT } from '../config.js';
 import { roundHalfAway, fmtMoney, fmtPct, fmtPoints } from '../calc/util.js';
 import { monthOverMonth, momText, belowAverage, wanText, lossText } from '../calc/charts.js';
 import { el } from './dom.js';
-import { profitLabelSpot } from './labelPlace.js';
+import { placeProfitLabels } from './labelPlace.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -117,7 +117,7 @@ export function monthlyStack(rows, o) {
       && measure(momText(mm, true), 'ms-mom') > slot - 4);
     const isYear = (m, i) => i === 0 || m.month.endsWith('-01');
     const extra = Math.max(0, ...rows.map((m, i) => (isYear(m, i) ? 1 : 0) + (refSplit[i] ? 1 : 0)));
-    const H = r2(AX + 32 + [14, 26, 41][extra]);
+    const H = r2(AX + 32 + [14, 27, 42][extra]);
     chart.setAttribute('viewBox', `0 0 ${r2(W)} ${H}`);
     chart.replaceChildren(
       svg('defs', {}, svg('pattern', { id: 'ms-hatch', patternUnits: 'userSpaceOnUse', width: 6, height: 6, patternTransform: 'rotate(45)' },
@@ -178,18 +178,28 @@ export function monthlyStack(rows, o) {
       segs.push({ i, x, seg, segKind, m, isBase });
     });
 
-    // 毛利段（虧損段）的數字：段內 → 右 → 左 → 柱頂下一行（labelPlace.js profitLabelSpot）
+    // 毛利段（虧損段）的數字：段內 → 右 → 左 → 柱頂下一行（labelPlace.js placeProfitLabels）
+    // 量字寬用和畫出來一樣的 class（虧損字是另一種字型）；改放柱頂下一行的那行小字也算障礙（第十八輪補測）
     const frame = { x0: 0, x1: W - 2, y0: 0, y1: plotBot };
-    const placed = [];
-    for (const s of segs) {
-      const txt = s.segKind === 'loss' ? lossText(-s.m.profit, '-') : wanText(s.m.profit, '-'); // 虧 1.2 萬／虧不到 0.1 萬
+    const texts = new Map();
+    const items = segs.map((s) => {
+      const loss = s.segKind === 'loss';
+      const txt = loss ? lossText(-s.m.profit, '-') : wanText(s.m.profit, '-'); // 虧 1.2 萬／虧不到 0.1 萬
+      const subTxt = loss ? txt : `毛利 ${txt}`;
       const top = tops.find((tp) => tp.i === s.i);
-      if (!s.seg || s.seg.y1 - s.seg.y0 <= 0) { top.sub = s.segKind === 'loss' ? txt : `毛利 ${txt}`; top.subLoss = s.segKind === 'loss'; continue; }
-      const w = measure(txt, 'ms-seg');
-      const spot = profitLabelSpot(s.seg, w, { h: LABEL_H, frame, obstacles: [...obstacles, ...placed] }); // 放在長條外面時不會碰到自己那根
-      if (spot.pos === 'top') { top.sub = s.segKind === 'loss' ? txt : `毛利 ${txt}`; top.subLoss = s.segKind === 'loss'; continue; }
-      placed.push(spot.box);
-      const cls = `ms-seg ms-seg--${spot.pos}${s.segKind === 'loss' ? ' is-loss' : ''}`;
+      const sw = measure(subTxt, `ms-sub${loss ? ' is-loss' : ''}`);
+      texts.set(s.i, { txt, subTxt, loss, top });
+      return {
+        key: String(s.i), seg: s.seg, w: measure(txt, `ms-seg${loss ? ' is-loss' : ''}`),
+        sub: { x0: s.x - sw / 2, x1: s.x + sw / 2, y0: top.topY - 6 - 10, y1: top.topY - 6 + 3 },
+      };
+    });
+    const spots = placeProfitLabels(items, { obstacles, frame, h: LABEL_H });
+    for (const s of segs) {
+      const { txt, subTxt, loss, top } = texts.get(s.i);
+      const spot = spots.get(String(s.i));
+      if (spot.pos === 'top') { top.sub = subTxt; top.subLoss = loss; continue; }
+      const cls = `ms-seg ms-seg--${spot.pos}${loss ? ' is-loss' : ''}`;
       const xx = spot.pos === 'in' ? s.x : spot.box.x0;
       labels.append(svg('text', { class: cls, x: r2(xx), y: r2((spot.box.y0 + spot.box.y1) / 2 + 4), 'text-anchor': spot.pos === 'in' ? 'middle' : 'start', 'data-pos': spot.pos, 'data-month': s.m.month }, txt));
     }
@@ -220,7 +230,7 @@ export function monthlyStack(rows, o) {
       }
       if (third) axis.append(svg('text', { class: thirdCls, x, y: AX + 29, 'text-anchor': 'middle', 'data-month': m.month }, third));
       if (refSplit[i]) axis.append(svg('text', { class: 'ms-mom is-ref', x, y: AX + 44, 'text-anchor': 'middle', 'data-month': m.month }, '（參考）'));
-      if (isYear(m, i)) axis.append(svg('text', { class: 'axis-year', x, y: AX + (refSplit[i] ? 57 : 42), 'text-anchor': 'middle' }, m.month.slice(0, 4)));
+      if (isYear(m, i)) axis.append(svg('text', { class: 'axis-year', x, y: AX + (refSplit[i] ? 58 : 43), 'text-anchor': 'middle' }, m.month.slice(0, 4)));
     });
   };
 

@@ -252,3 +252,32 @@ export function profitLabelSpot(seg, w, { h = 14, obstacles = [], frame }) {
   if (ok(left)) return { pos: 'left', box: left };
   return { pos: 'top', box: null };
 }
+
+/**
+ * 1-4 全公司逐月圖：整張圖的毛利（虧損）標籤一起擺。每個月照 profitLabelSpot 的順序（段內 → 右 → 左 → 柱頂下一行）。
+ * 改放「柱頂下一行」的月份，那行小字（例如「毛利 0.2」「虧不到 0.1 萬」）常比長條寬、會伸進左右的空隙，
+ * 所以它的字框也算障礙：有月份改放柱頂時，把它的字框加進障礙、從頭重擺一次，直到沒有新的月份改放柱頂
+ * （改放柱頂的月份只增不減，最多重擺月份數那麼多次）。相鄰月份已擺好的標籤框也一律算進去（第十八輪補測）。
+ * @param {{ key: string, seg: any|null, w: number, sub: {x0:number,x1:number,y0:number,y1:number} }[]} items 由左到右；
+ *   seg＝毛利段（或虧損段）外框，null 或高 0＝一定放柱頂；w＝段標籤字寬；sub＝放柱頂下一行時那行字的字框
+ * @param {{ obstacles?: any[], frame: any, h?: number }} o obstacles：所有長條、柱頂數字
+ * @returns {Map<string, { pos: 'in'|'right'|'left'|'top', box: any }>}
+ */
+export function placeProfitLabels(items, { obstacles = [], frame, h = 14 }) {
+  const top = new Set(items.filter((it) => !it.seg || it.seg.y1 - it.seg.y0 <= 0).map((it) => it.key));
+  for (let pass = 0; pass <= items.length; pass += 1) {
+    const subs = items.filter((it) => top.has(it.key)).map((it) => it.sub);
+    const placed = [];
+    const out = new Map();
+    let grew = false;
+    for (const it of items) {
+      if (top.has(it.key)) { out.set(it.key, { pos: 'top', box: it.sub }); continue; }
+      const spot = profitLabelSpot(it.seg, it.w, { h, frame, obstacles: [...obstacles, ...subs, ...placed] });
+      if (spot.pos === 'top') { top.add(it.key); grew = true; out.set(it.key, { pos: 'top', box: it.sub }); continue; }
+      placed.push(spot.box);
+      out.set(it.key, spot);
+    }
+    if (!grew) return out;
+  }
+  return new Map(items.map((it) => [it.key, { pos: 'top', box: it.sub }]));
+}

@@ -62,8 +62,11 @@ export function riskBlock(ctx) {
   const head = riskHeadline(q, od);
   // Q8（不畫圖）：標題維持「客戶獲利風險四象限」，不寫結論句、沒有眉標
   const title = head.text; const eyebrow = head.id === 'Q8' ? null : '客戶獲利風險四象限';
+  // v3.1 收合卡片的重點數字膠囊：「優先處理 N 家」（有的話用警示色）；沒分象限時寫可以比較的家數
+  const pill = q.baseEmpty ? '無交易' : q.ok ? `優先處理 ${head.N} 家` : `可比較 ${q.plotted.length} 家`;
+  const tone = q.ok && head.N > 0 ? 'warn' : null;
   if (q.baseEmpty) {
-    return { title, eyebrow, sub: null, body: ctx.empty(`基準月 ${r.baseMonth} 沒有任何交易，所以無法畫客戶獲利風險（不是每家都正常）。可以把基準日改到有交易的月份再看。`) };
+    return { title, eyebrow, pill, tone, sub: null, body: ctx.empty(`基準月 ${r.baseMonth} 沒有任何交易，所以無法畫客戶獲利風險（不是每家都正常）。可以把基準日改到有交易的月份再看。`) };
   }
   const D = q.dropPoints;
   const nameOf = (key) => cust(key)?.displayName ?? '（未知客戶）';
@@ -107,7 +110,7 @@ export function riskBlock(ctx) {
   const scale = (kind) => (kind === 'decade' ? '橫軸越往右收入越多，每一大格是 10 倍。' : '橫軸越往右收入越多，用對數刻度：同樣的距離代表同樣的倍數。');
   if (!q.ok) {
     return {
-      title, eyebrow,
+      title, eyebrow, pill, tone,
       sub: `越右邊這個月收入越多，越上面毛利率比 ${compLabel}合併掉越多。`,
       body: [el('p', { class: 'chart-note chart-note--lead' }, '可以比較的客戶少於 4 家，分象限沒有意義，請看數字表格。'),
         excludedLine ? el('p', { class: 'chart-note' }, excludedLine) : null, foldNode],
@@ -311,7 +314,7 @@ export function riskBlock(ctx) {
       : el('p', { class: 'rk-rank-none' }, '這個月沒有客戶的毛利率比前期低，沒有少賺的毛利。'));
 
   return {
-    title, eyebrow,
+    title, eyebrow, pill, tone,
     sub: `越右邊這個月收入越多，越上面毛利率比 ${compLabel}合併掉越多。實心橘點＝到基準日有逾期帳款，空心＝沒有。毛利率掉最多的不一定最該先處理，還要看收入大小；右邊排行是毛利少賺最多的前 ${RISK_RANK_TOP} 家。本月毛利率偏低但沒有掉的客戶，請看下面的毛利異常客戶。${scale(axis.kind)}`,
     body: [
       el('p', { class: 'chart-legend', 'aria-hidden': 'true' },

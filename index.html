@@ -88,9 +88,10 @@
             <input id="closing-date" type="date" data-closing />
             <button type="button" class="btn btn-quiet" data-closing-reset hidden>回到預設</button>
           </div>
+          <button type="button" class="btn btn-quiet cards-all" data-cards-all aria-controls="report-cards" hidden>全部展開</button>
         </div>
         <p class="closing-note" data-slot="closing-note"></p>
-        <div data-slot="report"></div>
+        <div id="report-cards" data-slot="report"></div>
       </section>
 
       <!-- 參 資料檢查 -->
